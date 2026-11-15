@@ -52,10 +52,21 @@ _seen_nonces: "collections.OrderedDict[str, int]" = collections.OrderedDict()
 
 
 def load_hmac_key() -> Optional[str]:
-    """Read the HMAC key the system component mounts at HMAC_KEY_PATH.
+    """Read the HMAC key, trying the pluggable credential source first.
+
+    On cloud deployments (SAFEBOX_CREDENTIAL_BACKEND=aws/gcp/vault) this
+    fetches from the secrets manager. On file backend or fallback, reads
+    from HMAC_KEY_PATH as before.
 
     Returns the key string, or None if not provisioned. Runners should treat
     None as 'closed when REQUIRE_HMAC' (see verify_hmac)."""
+    try:
+        from credential_source import get as cred_get, source as cred_source
+        if cred_source.name != "file":
+            value = cred_get("model-api")
+            return value.decode("utf-8").strip() if value else None
+    except (ImportError, Exception):
+        pass  # Fall through to file-based read
     try:
         return Path(HMAC_KEY_PATH).read_text().strip()
     except OSError:

@@ -149,6 +149,15 @@ function deriveOperatorKey(master) {
     return hkdfSha256(master, ZERO_SALT, OPERATOR_INFO, KEY_BYTES);
 }
 
+// ── Credential source (pluggable backend) ────────────────────────────────────
+// On cloud deployments this goes to the platform's secrets manager instead of
+// reading flat files. The backend is selected by SAFEBOX_CREDENTIAL_BACKEND or
+// auto-detected from instanceIdentity.detectEnvironment(). The file backend
+// preserves the existing keyd/tmpfs path with all mode/owner checks.
+
+const credentialSource = require('./credential-source');
+const USE_CREDENTIAL_SOURCE = credentialSource.source.name !== 'file';
+
 // ── Role loaders ─────────────────────────────────────────────────────────────
 
 function tenantKeyPath(name) {
@@ -158,6 +167,11 @@ function tenantKeyPath(name) {
 async function loadTenantKey(name) {
     if (typeof name !== 'string' || !TENANT_NAME_RE.test(name)) {
         throw new Error('loadTenantKey: invalid tenant name');
+    }
+    if (USE_CREDENTIAL_SOURCE) {
+        const key = await credentialSource.get('tenant/' + name);
+        console.log(`[system] secret: tenant key for '${name}' loaded via ${credentialSource.source.name}`);
+        return key;
     }
     const p = tenantKeyPath(name);
     const deadline = Date.now() + TENANT_KEY_WAIT_MS;
@@ -181,6 +195,11 @@ async function loadOperatorKey() {
         const key = deriveOperatorKey(master);
         master.fill(0);
         console.log(`[system] secret: operator key derived from test seed ${SEED_PATH}`);
+        return key;
+    }
+    if (USE_CREDENTIAL_SOURCE) {
+        const key = await credentialSource.get('operator');
+        console.log(`[system] secret: operator key loaded via ${credentialSource.source.name}`);
         return key;
     }
     const key = readKeyFile(OPERATOR_KEY_PATH, 'operator key');
