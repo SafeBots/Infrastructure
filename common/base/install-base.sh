@@ -218,7 +218,7 @@ PINNED=(
 # Packages installed without a version glob (the release pin keeps them on
 # noble's pockets; nothing else is configured).
 UNPINNED=(
-    systemd-sysv dbus tzdata util-linux
+    systemd-sysv dbus tzdata util-linux git
 )
 
 # Removed and pinned to -1 on every cloud. The build fails if any is present
@@ -925,15 +925,39 @@ chmod 0644 /etc/modprobe.d/safebox-blacklist.conf
 # into a production AMI: it removes SSH, locks root, cleans nondeterminism,
 # and writes /etc/safebox/sealed.
 #
-# The sealed-boot service runs at every boot. On an unsealed (audit) box it
-# does nothing. On a sealed (production) box it sets kernel.modules_disabled=1
-# (preventing any new module loads) and remounts /proc with hidepid=2
-# (process isolation between UIDs). Both are one-way for the life of the boot.
+# Two sealed-image services run at every boot. On an unsealed (audit) box
+# both exit silently. On a sealed (production) box:
+#   safebox-sealed-ssh.service  — runs early (Before=ssh.service), masks SSH
+#                                  in the overlay so it never starts.
+#   safebox-sealed-boot.service — runs late (After=multi-user.target), sets
+#                                  kernel.modules_disabled=1 and hidepid=2.
 # ---------------------------------------------------------------------------
 log "installing image-sealing support"
 install -d -m 0755 /opt/safebox/seal
 install -m 0755 "$COMMON/seal/safebox-seal-image.sh" /opt/safebox/seal/safebox-seal-image.sh
 install -m 0644 "$COMMON/seal/safebox-sealed-boot.service" /etc/systemd/system/safebox-sealed-boot.service
+install -m 0644 "$COMMON/seal/safebox-sealed-ssh.service" /etc/systemd/system/safebox-sealed-ssh.service
+
+# ---------------------------------------------------------------------------
+# Safecloud: encrypted storage client and git remote helper.
+#
+# git-remote-safecloud implements the git remote-helper protocol so that
+# `git clone safecloud://jet.example.com/repo` works transparently.
+# Packfiles are encrypted (AES-256-GCM) and stored as Safecloud chunks;
+# the CID is what M-of-N governance signs. Decryption requires the key
+# from the TEE (SAFECLOUD_KEY env or git config safecloud.key).
+# ---------------------------------------------------------------------------
+log "installing Safecloud client and git-remote-safecloud"
+SAFECLOUD_SRC="$COMMON/safecloud"
+[[ -f "$SAFECLOUD_SRC/bin/git-remote-safecloud" ]] || die "Safecloud sources missing at $SAFECLOUD_SRC"
+install -d -m 0755 /opt/safebox/safecloud
+cp -a "$SAFECLOUD_SRC"/* /opt/safebox/safecloud/
+install -m 0755 "$SAFECLOUD_SRC/bin/git-remote-safecloud" /usr/local/bin/git-remote-safecloud
+install -m 0755 "$SAFECLOUD_SRC/bin/jet.js" /opt/safebox/safecloud/bin/jet.js
+install -m 0755 "$SAFECLOUD_SRC/bin/safecloud-provision-volume" /opt/safebox/safecloud/bin/safecloud-provision-volume
+install -m 0755 "$SAFECLOUD_SRC/bin/safecloud-pack" /opt/safebox/safecloud/bin/safecloud-pack
+install -m 0755 "$SAFECLOUD_SRC/bin/safebox-discover-volumes" /usr/libexec/safebox/safebox-discover-volumes
+install -m 0644 "$SAFECLOUD_SRC/safebox-safecloud-volumes.service" /etc/systemd/system/safebox-safecloud-volumes.service
 
 # ---------------------------------------------------------------------------
 # SSH hardening for the audit AMI. SSH is the single interactive path;
@@ -1745,7 +1769,7 @@ ENABLE_UNITS=(
     systemd-networkd.service systemd-resolved.service chrony.service auditd.service apparmor.service
     zfs-import-scan.service zfs-import.target zfs-mount.service zfs-zed.service zfs.target
     containerd.service docker.service nginx.service php8.3-fpm.service mariadb.service
-    safebox-firstboot.service safebox-nftables.service safebox-sealed-boot.service
+    safebox-firstboot.service safebox-nftables.service safebox-sealed-boot.service safebox-sealed-ssh.service safebox-safecloud-volumes.service
     # Nameserver role: these units BindsTo= safebox-nameserver-role.target,
     # so they only run when the target is active. Enable them unconditionally;
     # the target itself is NOT enabled here — the role activation service
@@ -1864,7 +1888,8 @@ jq -n \
         mariadbBind: "127.0.0.1", phpExposeOff: true, phpDangerousFnsOff: true,
         timeSource: $timeSource,
         sealScript: "/opt/safebox/seal/safebox-seal-image.sh (writes /etc/safebox/sealed flag only)",
-        sealedBootService: "safebox-sealed-boot.service (masks SSH via overlay whiteouts, modules_disabled=1, hidepid=2; conditional on /etc/safebox/sealed)"
+        sealedSshService: "safebox-sealed-ssh.service (masks SSH via overlay whiteouts Before=ssh.service; conditional on /etc/safebox/sealed)",
+        sealedBootService: "safebox-sealed-boot.service (modules_disabled=1, hidepid=2; conditional on /etc/safebox/sealed)"
       },
       network: { manager: "systemd-networkd", file: "/etc/systemd/network/10-safebox.network", dns: "systemd-resolved", hostname: "safebox", guestAgent: false },
       auditd: { rulesFile: "/etc/audit/rules.d/safebox.rules" },

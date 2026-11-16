@@ -44,6 +44,7 @@ The split is honest: 1.0 ships complete, auditable golden images for all four cl
 
 - **The Safebox plugin** (governance, capabilities, sandboxed code execution) lives in [its own repo](https://github.com/Safebots/Safebox). A bug there is a plugin code change, not an image rebuild.
 - **The Safenet protocol** (trust network, distributed package registry, Safebux payments, transparency log) lives in [its own repo](https://github.com/Safebots/Safenet). Safenet is a standalone Node.js package that runs inside the Infrastructure AMI but is developed and versioned independently — it handles trust and authorization while Safecloud handles encrypted chunk storage. See the [Safenet README](https://github.com/Safebots/Safenet) for the full architecture.
+- **The Safecloud storage layer** (encrypted chunks, content-addressed distribution, git remote helper) lives in [its own repo](https://github.com/Safebots/Safecloud) and is bundled at `common/safecloud/`. Safecloud handles encrypted storage and distribution; Safenet handles trust and authorization; Infrastructure handles the runtime environment.
 - **The Crypto plugin** (Q.Sandbox, OpenClaim signing, Merkle/Bloom data structures) lives in [its own repo](https://github.com/Safebots/Crypto).
 
 Keeping the boundary clear keeps both sides auditable.
@@ -77,20 +78,27 @@ The Inductive Security model is realized through a physical two-box architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    OUTER SAFEBOX (Console)                   │
+│               OUTER SAFEBOX (Executor)                       │
 │                                                             │
 │  Frozen Nix image — fully open source — never updated       │
 │  except through governed succession                         │
 │                                                             │
 │  ┌─────────────────┐  ┌──────────────┐  ┌───────────────┐  │
-│  │  Safebox Console │  │   Software   │  │    Egress     │  │
-│  │  (one Qbix app)  │  │   Signer     │  │   Allowlist   │  │
-│  │                  │  │              │  │   (nftables)  │  │
-│  │  • M-of-N gov    │  │  • Required  │  │              │  │
-│  │  • Key custody   │  │    co-signer │  │  • Domain     │  │
-│  │  • Provisioning  │  │  • Structural│  │    based      │  │
-│  │  • Audit log     │  │    invariants│  │  • No bare IP │  │
-│  └─────────────────┘  └──────────────┘  └───────────────┘  │
+│  │  Protocol Exec   │  │   Software   │  │    Egress     │  │
+│  │  (U runtime,     │  │   Signer     │  │   Allowlist   │  │
+│  │   per-org)       │  │              │  │   + Auth      │  │
+│  │                  │  │  • Required  │  │   Rewriting   │  │
+│  │  • Workflows     │  │    co-signer │  │   Proxy       │  │
+│  │  • Credential    │  │  • Structural│  │              │  │
+│  │    injection     │  │    invariants│  │  • Domain     │  │
+│  │  • Governed      │  │              │  │    based      │  │
+│  │    actions       │  │              │  │  • No bare IP │  │
+│  ├─────────────────┐│  │              │  │              │  │
+│  │  Console (PHP)  ││  │              │  │              │  │
+│  │  • M-of-N gov   ││  │              │  │              │  │
+│  │  • Key custody  ││  │              │  │              │  │
+│  │  • Provisioning ││  │              │  │              │  │
+│  └─────────────────┘┘  └──────────────┘  └───────────────┘  │
 │                           │                                 │
 │              ┌────────────┴────────────┐                    │
 │              │   Private network link   │                    │
@@ -99,34 +107,70 @@ The Inductive Security model is realized through a physical two-box architecture
 │  ┌────────────────────────┴──────────────────────────────┐  │
 │  │                   INNER SAFEBOX                        │  │
 │  │                                                       │  │
-│  │  Standard Safebox image — runs N web apps, Safebots   │  │
-│  │  workflows, models, closed-source plugins             │  │
+│  │  Pure compute — N web apps, model inference           │  │
 │  │                                                       │  │
 │  │  ZERO direct internet egress                          │  │
 │  │  All outbound traffic → outer Safebox only            │  │
 │  │                                                       │  │
 │  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌─────────┐  │  │
-│  │  │ Qbix Apps│ │ Safebots │ │  Models  │ │ Plugins │  │  │
-│  │  │ (N apps) │ │Workflows │ │ (vLLM,..)│ │(closed) │  │  │
+│  │  │ Qbix Apps│ │  Models  │ │  System  │ │ Plugins │  │  │
+│  │  │ (N apps) │ │(vLLM,U,..)│ │   API    │ │(closed) │  │  │
 │  │  └──────────┘ └──────────┘ └──────────┘ └─────────┘  │  │
 │  └───────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-**Outer Safebox (Safebox Console):**
+**Outer Safebox (Executor):**
 
 - **Frozen Nix image.** Built with Nix for hermeticity. The image is never updated in place — changes go through governed succession (a new image approved by the existing M-of-N quorum including the Software Signer). Every launch boots the exact same frozen bytes; the trust is in the governance-approved hash and the hardware measurement, not in who built it or how.
 - **Fully open source.** The entire outer Safebox is auditable by anyone. This is the trust anchor: you don't need to trust the operator, you verify the attestation quote against the governance-approved hash.
-- **One app only.** Runs exactly one Qbix app — the Safebox Console — which provides the governance interface for M-of-N operations: key management, allowlist changes, inner Safebox provisioning, audit log.
+- **Protocol execution.** Each organization gets a per-org gVisor container running the U language runtime for Protocol execution. Protocols define step-by-step workflows — calling model runners (via private link to the inner Safebox), HTTPS endpoints, SMTP, Web3 signers. The Executor has the credentials and the egress; the Protocol container orchestrates the steps. Capability constraints are enforced at both the Protocol container (which services/actions are allowed) and the egress proxy (which domains are allowed).
+- **Per-org gVisor containers.** Each organization gets two gVisor-sandboxed containers: a Console container (PHP governance UI) and a Protocol container (U runtime). Same isolation model as the inner Safebox's per-tenant containers (same `safebox-container` wrapper, same flags, same enforcement). Neither container touches secrets; a credential proxy on the host injects credentials at call time. Per-org keys are HKDF-derived from the TPM-sealed master and encrypted at rest; decrypted only during one API call in the System Component's memory. See [`docs/EXECUTOR.md`](docs/EXECUTOR.md) for the full architecture and API.
+- **Transparent auth-rewriting proxy.** Existing PHP apps keep their `app.json` unchanged — the keys become bearer tokens that map to real credentials on the Executor. Outbound API calls are intercepted (iptables DNAT on the inner Safebox) and the Executor swaps the bearer token for the real credential, recomputes any HMAC/signature over the same payload, and makes the actual call. Incoming webhooks are verified with the real key and re-signed with the bearer key before forwarding. The payload is never modified — only the auth envelope changes.
 - **Egress gateway.** All outbound traffic from the inner Safebox passes through the outer Safebox's egress allowlist. The allowlist is domain-based (no bare IPs), governed by M-of-N with the Software Signer as required co-signer. The outer Safebox judges the *shape* of outbound requests (destination domain, protocol) but not their *content* — it is a structural filter, not a content inspector.
 - **Key custody.** The outer Safebox holds the organization's governance keys, sealed to its own TPM. The inner Safebox requests signing operations through the private link; the outer Safebox applies governance policy before co-signing.
 - **Provisioning.** The Console can provision and manage inner Safeboxes through cloud APIs (when granted the necessary IAM/service-account permissions). This includes launching new inner Safeboxes, rotating their images, and managing cross-account Safebox deployments where inner Safeboxes in other cloud accounts use large GPU instances that the operator's account does not have.
 
-**Inner Safebox:**
+**Inner Safebox (pure compute):**
 
-- **Standard Safebox image.** Runs the full application stack: N web apps (PHP on the Qbix Platform), Safebots workflows (with the Orchestrator's `IPAddressDeny=any`), model inference containers, and closed-source plugins.
-- **Zero direct internet egress.** The inner Safebox's nftables OUTPUT chain drops all traffic except to the outer Safebox's private IP. This closes the egress gap that existed in the single-box architecture, where web app containers had unrestricted outbound access.
+- **Standard Safebox image.** Runs the compute stack: N web apps (PHP on the Qbix Platform) responding to incoming HTTP/WebSocket requests, model inference containers (vLLM, Whisper, ComfyUI, U inference), and closed-source plugins. The System API manages container lifecycle (start, stop, install, snapshot, rollback) — it does not make external calls or run Protocols.
+- **Zero direct internet egress.** The inner Safebox's nftables OUTPUT chain drops all traffic except to the outer Safebox's private IP. Outbound API calls from web apps are intercepted and routed through the Executor's auth-rewriting proxy. The web app's `app.json` keys are bearer tokens; the real credentials never leave the Executor.
 - **Verified closed source.** The two-box architecture enables the transition from open-source to proprietary code while maintaining verifiable trust. The inner Safebox can run closed-source plugins — the outer Safebox (open source, auditable) controls what leaves. Proprietary plugins are released only to inner Safeboxes whose outer Safebox is attested by an M-of-N auditor set. "You can fork the lock. You can't fork the fact that no one trusts your key."
+
+### Container isolation is provable by inspecting one file
+
+A single Safebox hosts multiple containers — tenant apps, model runners, system services — each running untrusted code. The question is: how do you prove that code in container A can't tamper with container B, without auditing the code inside every container?
+
+The answer: you audit the **wrapper**, not the code. `safebox-container` is a root-owned script on the dm-verity root at `/opt/safebox/bin/safebox-container`. It has a fixed `docker run` argv — gVisor runtime, `--cap-drop ALL`, `--read-only`, `--security-opt no-new-privileges`, `--pids-limit 1024`, exactly three `-v` mounts, userns-remap, `icc: false`. No user input, environment variable, or container code can alter those flags. Because the wrapper is on the verity root, its code is byte-for-byte what the auditor inspected in Image A and what the TPM attestation quote proves is running.
+
+An auditor's proof:
+
+1. Mount Image A, read `safebox-container` — verify the fixed argv, the three mounts, the gVisor enforcement
+2. Read `daemon.json` — verify `userns-remap: default` and `icc: false`
+3. Read `safebox-system@.service` — verify `ReadWritePaths` is tenant-scoped, no `--userns=host`, no supplementary groups that cross tenant boundaries
+4. Replay the one-file seal, get Image B's hash, check it matches the TPM quote
+
+The wrapper is the proof. You don't need to examine the code inside every container. You examine the one immutable file that launches all of them. Whatever runs inside the gVisor sandbox — malicious or benign — cannot make raw kernel syscalls (gVisor intercepts them), cannot talk to other containers (`icc: false`), cannot read other tenants' keys (UID isolation + ReadWritePaths), and cannot modify the wrapper or any host binary (dm-verity + read-only root).
+
+### Open Verification: vouching for properties without seeing inside
+
+The wrapper proves isolation. But a tenant's container might also run closed-source code — proprietary plugins, licensed models, customer data. How do M-of-N governance signers approve an update to code they can't read?
+
+**Open Verification** replaces "open source" as the trust mechanism. An attested AI model, co-located with the actual code inside the TEE, reads the code and answers property queries: "does this plugin store passwords in plaintext?", "does this dependency phone home to any domain not on the allowlist?", "did the npm update introduce any new network calls?" The TEE attestation proves the AI is reading the real code, not a sanitized copy. Rate limiting and response constraints prevent the AI from leaking the code itself.
+
+The M-of-N signers then approve based on the AI's attested property report, not by reading the code themselves. The flow for a dependency update (npm, composer, pip, cargo):
+
+1. A package update is proposed — new versions, new dependencies
+2. The attested AI model in the TEE reviews the diff and produces a property report: what changed, whether security invariants still hold, whether any new network endpoints were added, whether any new filesystem paths are accessed
+3. The Software Signer (required co-signer) verifies structural invariants: the container wrapper is unchanged, the gVisor runtime is unchanged, no new privileged mounts
+4. The human signers review the AI's property report and co-sign
+5. The new image hash is signed by the M-of-N quorum and published to the governance log
+
+The key insight: the AI vouches for *properties* (no plaintext passwords, no unauthorized network calls, no capability escalation), not for *correctness*. A signer who can't read the code can still verify that the properties they care about are preserved, because the AI's attestation is hardware-bound to the real code. This is strictly more effective than open source at producing verified trust — open source's "many eyes" premise was empirically false (Heartbleed, XZ Utils), while an attested AI actually reads the entire codebase.
+
+Shareable verification links let anyone query the AI about specific properties — a regulator checking compliance, a customer checking data handling, an auditor checking isolation — without accessing the source. Each link is a reproducible, attested computation bound to a specific model version, code version, and settings.
+
+The signed code is distributed to Safeboxes through Safecloud's encrypted git transport (`git-remote-safecloud`). After git unpacks the source, an immutable post-receive hook (on the verity root) calls the system component to run lockfile-driven build steps (`npm ci`, `composer install`, `migrate`) inside the tenant's gVisor container. Every step is either on the verity root, inside a gVisor sandbox, or governed by M-of-N. See [SECURITY-HARDENING.md](docs/SECURITY-HARDENING.md) for the full delivery-to-running-code chain.
 
 ### Why two boxes instead of one
 
@@ -134,7 +178,7 @@ The single-box architecture had an egress gap: the Safebots Orchestrator enforce
 
 The two-box architecture closes this gap structurally rather than with per-process policies. The inner Safebox cannot reach the internet at all — it can only talk to the outer Safebox. The outer Safebox is a minimal, frozen, fully auditable gateway. There is no way for code running on the inner Safebox to exfiltrate data except through the outer Safebox's governed allowlist.
 
-This also cleanly separates concerns: the inner Safebox is where complexity lives (N apps, models, plugins, workflows), and the outer Safebox is where trust lives (governance, keys, egress control). The trust anchor is small enough to audit in a weekend.
+This also cleanly separates concerns: the inner Safebox is pure compute (web apps, model inference), and the outer Safebox is governed actions (Protocol execution, credential injection, egress control). Protocols — step-by-step workflows that call model runners, HTTPS endpoints, SMTP servers, Web3 signers — run on the Executor, where credentials and egress already live. Model inference stays on the inner Safebox, where the GPUs are. A transparent auth-rewriting proxy lets existing PHP apps keep their `app.json` keys as bearer tokens, with real credentials stored (encrypted) on the Executor and swapped in at call time. The trust anchor is small enough to audit in a weekend.
 
 ---
 
@@ -184,7 +228,9 @@ common/                          Everything that is the same on all four clouds
 ├── sudo/                        safebox-system sudoers file and bin/ wrappers (installed to /opt/safebox/bin/)
 ├── attestation/tpmQuote.js      tpm2_quote helper shared by the attestation clients
 ├── dnsclient/                   dnsclient.js, config.js, install-dnsclient.sh, units/, test/
-└── autovhost/                   autovhost.js, config.js, install-autovhost.sh, nginx-templates/, units/, test/
+├── autovhost/                   autovhost.js, config.js, install-autovhost.sh, nginx-templates/, units/, test/
+└── safecloud/                   Safecloud 3.95 client (from github.com/Safebots/Safecloud)
+    └── bin/git-remote-safecloud  Git remote helper for safecloud:// URLs (installed to /usr/local/bin/)
 
 aws/ gcp/ azure/ oci/            Only what differs per cloud
 ├── INSTRUCTIONS.md              Runbook: build host, build, capture, launch authorization, launch, account policy
@@ -227,6 +273,14 @@ terraform/README.md              The four launch modules, side by side
 The base component is required. The system component depends on base. dnsclient and autovhost are independent of each other and of system at the process level; dnsclient runs as `safebox-dns` (uid 992) and autovhost as `safebox-infra` (uid 990); `install-base.sh` creates both users.
 
 **Safenet** is bundled into the golden image as a standalone Node.js service under `aws/scripts/components/safenet/`. It runs its own HTTP server (default port 8443) and provides the trust, registry, and payment layer that Safeboxes use to discover and install packages. See the [Safenet repo](https://github.com/Safebots/Safenet) for the full protocol spec and README.
+
+**Safecloud** is bundled under `common/safecloud/` from [its own repo](https://github.com/Safebots/Safecloud). It provides encrypted, content-addressed storage for code bundles, model weights, and any data that needs to be distributed to attested Safeboxes. Two components matter for Infrastructure:
+
+- **`bin/git-remote-safecloud`** — a git remote helper that implements the `safecloud://` URL scheme. `git clone safecloud://jet.example.com/repo` encrypts packfiles with AES-256-GCM, chunks them into Safecloud, and stores refs as encrypted metadata. The CID (SHA-256 of the encrypted chunk) is what M-of-N governance signs. Decryption requires the key from the TEE, so only attested Safeboxes can fetch the code. Installed to `/usr/local/bin/git-remote-safecloud` by `install-base.sh`.
+
+- **Archive storage backend** (`Storage/Archive.js`) — a portable container of encrypted Safecloud chunks that can live anywhere: a directory on a block volume (EBS, persistent disk), a single `.safecloud` packed file on any drive or CDN, IndexedDB in a browser, S3, a USB stick. Two formats: a shard directory (`{cid[0..1]}/{cid}.bin`, same as the Filesystem backend, efficient for large content) and a packed single-file format (chunks + index trailer, efficient for distribution). The chunks are encrypted with the same HKDF key tree as network-delivered chunks — the container needs no encryption of its own. Only a Safebox (or client) with the right keys can decrypt. You may have keys to some roots but not others: each file or group of files has its own derived key. `safecloud-provision-volume` writes chunks to an archive at build time; `safecloud-pack` converts between directory and packed formats; `safebox-discover-volumes` auto-detects mounted archives at boot. A pre-loaded EBS volume with model weights reads at ~1GB/s locally instead of downloading over the network.
+
+**Model weights as streaming content.** Safecloud already handles encrypted streaming of video and audio with per-viewer access control and pay-per-minute metering. Model weights are the same thing: large, valuable digital content where the owner controls who runs it, on what hardware, under what terms. A model provider (Anthropic, Meta, Mistral, a fine-tuning shop) encrypts weights into Safecloud chunks. Access is granted per-Safebox via key issuance — the Safebox proves its attestation, receives the decryption key, runs the model. The weights never leave the TEE unencrypted. Tiered access works the same way: full weights for one tier, quantized for another, individual MoE expert layers sold separately — each tier is a separate Safecloud grant with its own key. Usage is metered per-token (or per-image, per-audio-second, per-expert-activation) by the Safebox's attested code and settled in Safebux via Safenet. The attestation proves the metering code is unmodified, so the model provider doesn't trust the operator's self-reported usage — they trust the measurement.
 
 ### System Protocol — interface to the Safebox plugin
 
@@ -470,6 +524,7 @@ Email security@safebots.ai. PGP key on the website.
 - [`aws/docs/AUDIT.md`](aws/docs/AUDIT.md) — the audit checklist, 6 phases
 - [`aws/docs/ARCHITECTURE.md`](aws/docs/ARCHITECTURE.md) — full system architecture
 - [`aws/docs/SECURITY-HARDENING.md`](aws/docs/SECURITY-HARDENING.md) — hardening details
+- [`docs/EXECUTOR.md`](docs/EXECUTOR.md) — Executor (outer Safebox Console): per-org container isolation, credential proxy API, org key encryption at rest
 - [`aws/docs/CASCADING-MANIFESTS.md`](aws/docs/CASCADING-MANIFESTS.md) — the SHA256 attestation chain
 
 **For integrators (Safebox plugin team):**
@@ -515,6 +570,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - Speech and vision tiers (ASR, TTS, multimodal)
 - Per-request governance signatures via hybrid ES256 + ML-DSA-65 (1.1 protocol upgrade; the verification path is already implemented in `ocpVerify.js`)
 - Confidential compute on by default once the attestation clients verify the SEV-SNP/TDX report alongside the TPM quote
+- Open Verification pipeline — attested AI model co-located with container code in the TEE, answering rate-limited property queries; shareable verification links for regulators, customers, and auditors; AI-produced property reports as evidence for M-of-N governance approval of dependency updates and image rotations
 - Source code auditing pipeline — LLM-based audit triggered on GitReceiver publication, with Safebux-metered query access
 
 ## License

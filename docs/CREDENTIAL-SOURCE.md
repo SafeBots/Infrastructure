@@ -6,6 +6,8 @@ The credential source abstraction replaces flat-file key storage with a pluggabl
 
 The change is backward-compatible. If `SAFEBOX_CREDENTIAL_BACKEND` is unset and the instance isn't running on a detected cloud, the file backend is used and nothing changes.
 
+**Primary consumer: the Executor.** The credential source abstraction is most relevant on the Executor (outer Safebox), where the System Component decrypts and injects credentials during Protocol step execution and auth-rewriting proxy calls. When a Protocol step calls an HTTPS API or when the auth-rewriting proxy swaps a bearer token for a real key, the credential is fetched from the configured backend, held in memory for the duration of the call, and cleared. On the inner Safebox, the credential source serves the per-container HMAC keys — simpler, lower-frequency access. See [EXECUTOR.md](EXECUTOR.md) for the full credential proxy architecture.
+
 ## Why
 
 Today every key — the HMAC seed, per-tenant derived keys, operator keys, model-runner API keys — lives in a flat file on tmpfs or disk. If an attacker compromises the host, they get the credential itself. With a secrets manager backend, the host holds only a Vault token or IAM role — not the credential. The token can be revoked instantly without rotating the downstream credential. Audit trails are centralized. Rotation is automatic.

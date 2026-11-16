@@ -1,0 +1,29 @@
+# safebox-safecloud-volumes.service — Discover and mount Safecloud block volumes.
+#
+# Runs once at boot after the ZFS pool is up. Scans for attached block devices
+# that contain a Safecloud volume marker (.safecloud-volume), mounts them at
+# well-known paths, and writes a discovery manifest that the Safecloud client
+# reads on startup.
+#
+# This is the "mount-and-discover" step that connects pre-loaded volumes
+# (model weights, code bundles) to the Safecloud storage backend without
+# any per-instance configuration. The Terraform launch module attaches
+# the volumes by tag; this service finds and mounts them.
+
+[Unit]
+Description=Safebox Safecloud volume discovery and mount
+After=local-fs.target safebox-firstboot.service zfs.target
+Before=docker.service safebox-system.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+ExecStart=/opt/safebox/safecloud/bin/safebox-discover-volumes
+
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

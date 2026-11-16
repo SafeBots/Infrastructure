@@ -327,54 +327,11 @@ log "cleanup-image.sh"
 bash "$COMMON/image/cleanup-image.sh" "$ROOTFS" || die "cleanup-image.sh failed"
 
 # ---------------------------------------------------------------------------
-# Step 4: Two-AMI workflow
-#
-# AMI A (audit): SSH enabled, safebox-audit user present. Auditors boot this
-# to inspect the image, run checks, and verify it matches the spec.
-#
-# AMI B (production): SSH removed, all accounts locked, sealed flag set.
-# Deterministic: an auditor who extracts AMI A's root, runs the seal script,
-# and rebuilds the verity disk must get the same root hash as AMI B.
-#
-# Flow:
-#   4a. verify --audit → build-verity-root → snapshot → register audit AMI
-#   4b. seal chroot → verify (production) → build-verity-root → snapshot → register production AMI
+# Step 4: Capture infrastructure (AWS)
 # ---------------------------------------------------------------------------
-
-# --- 4a: Audit AMI ---
-log "verify-image.sh --audit"
-bash "$COMMON/image/verify-image.sh" --audit "$ROOTFS" || die "verify-image.sh --audit failed"
-
-log "build-verity-root.sh (audit AMI)"
-: "${SOURCE_DATE_EPOCH:=0}"
-export SOURCE_DATE_EPOCH
-AUDIT_VERITY_OUT="$(bash "$COMMON/image/build-verity-root.sh" "$ROOTFS" "$TARGET" "$GRUB_HASH")" || die "build-verity-root.sh (audit) failed"
-echo "$AUDIT_VERITY_OUT" >&2
-AUDIT_ROOTHASH="$(printf '%s\n' "$AUDIT_VERITY_OUT" | sed -n 's/^ROOTHASH=\([0-9a-f]\{64\}\)$/\1/p' | head -n1)"
-[ -n "$AUDIT_ROOTHASH" ] || die "could not parse ROOTHASH from audit build"
-log "audit root hash: $AUDIT_ROOTHASH"
-
-# --- 4b: Seal and build production AMI ---
-log "safebox-seal-image.sh --chroot $ROOTFS"
-bash "$COMMON/seal/safebox-seal-image.sh" --chroot "$ROOTFS" || die "safebox-seal-image.sh failed"
-
-log "verify-image.sh (production)"
-bash "$COMMON/image/verify-image.sh" "$ROOTFS" || die "verify-image.sh (production) failed"
-
-log "build-verity-root.sh (production AMI)"
-VERITY_OUT="$(bash "$COMMON/image/build-verity-root.sh" "$ROOTFS" "$TARGET" "$GRUB_HASH")" || die "build-verity-root.sh (production) failed"
-echo "$VERITY_OUT" >&2
-ROOTHASH="$(printf '%s\n' "$VERITY_OUT" | sed -n 's/^ROOTHASH=\([0-9a-f]\{64\}\)$/\1/p' | head -n1)"
-[ -n "$ROOTHASH" ] || die "could not parse ROOTHASH from production build"
-ROOTHASH8="${ROOTHASH:0:8}"
-log "production root hash: $ROOTHASH"
-
-# ---------------------------------------------------------------------------
-# Step 5 (AWS capture): snapshot the target volume and register the AMI
-# ---------------------------------------------------------------------------
-# Resolve the EBS volume id of --target. On Nitro the NVMe controller carries
-# the volume id in its serial as "volXXXX" (no dash); turn it back into
-# "vol-XXXX".
+# Resolve EBS volume, UEFI vars and define capture_ami() BEFORE step 5 so
+# each image can be snapshotted immediately after it is written to the target
+# disk — before the next image overwrites it.
 resolve_volume_id() {
     local dev="$1" serial=""
     serial="$(nvme id-ctrl "$dev" 2>/dev/null | sed -n 's/^sn[[:space:]]*:[[:space:]]*\(vol[0-9a-f]*\).*/\1/p' | head -n1)"
@@ -390,8 +347,9 @@ AUDIT_AMI_ID=""
 AUDIT_SNAPSHOT_ID=""
 AMI_ID=""
 SNAPSHOT_ID=""
+UEFI_DATA=""
+TARGET_VOLUME_ID=""
 if [ "$CAPTURE" -eq 1 ]; then
-    # Region and the uefivars tool are only needed on capture.
     if [ -z "$REGION" ]; then
         IMDS_TOKEN="$(curl -sS -X PUT "http://169.254.169.254/latest/api/token" \
             -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null || true)"
@@ -405,65 +363,113 @@ if [ "$CAPTURE" -eq 1 ]; then
     [ -n "$TARGET_VOLUME_ID" ] || die "could not resolve EBS volume id for $TARGET (nvme id-ctrl / lsblk SERIAL both failed)"
     log "target EBS volume: $TARGET_VOLUME_ID in $REGION"
 
-    # Build the UEFI variable store for Secure Boot.
     UEFI_DATA="$(mktemp /var/tmp/safebox-uefi.XXXXXX.bin)"
     if ! uefivars -i none -o aws -O "$UEFI_DATA" --secure-boot 2>/dev/null; then
         uefivars --input-format none --output-format aws --output "$UEFI_DATA" --secure-boot \
             || die "uefivars failed to produce a Secure Boot var store; check its version/flags"
     fi
     [ -s "$UEFI_DATA" ] || die "uefivars produced an empty var store"
+fi
 
-    # Helper: snapshot a volume and register an AMI from it.
-    capture_ami() {
-        local ami_name="$1" description="$2" roothash="$3" role="$4"
-        local snap_id ami_id
+# Helper: snapshot a volume and register an AMI from it.
+capture_ami() {
+    local ami_name="$1" description="$2" roothash="$3" role="$4"
+    local snap_id ami_id
 
-        log "create-snapshot of $TARGET_VOLUME_ID ($role)"
-        snap_id="$(aws ec2 create-snapshot --region "$REGION" \
-            --volume-id "$TARGET_VOLUME_ID" \
-            --description "$description" \
-            --query 'SnapshotId' --output text)" || die "create-snapshot ($role) failed"
-        [ -n "$snap_id" ] && [ "$snap_id" != "None" ] || die "create-snapshot ($role) returned no id"
-        log "waiting for $snap_id to complete"
-        aws ec2 wait snapshot-completed --region "$REGION" --snapshot-ids "$snap_id" \
-            || die "snapshot $snap_id ($role) did not complete"
+    log "create-snapshot of $TARGET_VOLUME_ID ($role)"
+    snap_id="$(aws ec2 create-snapshot --region "$REGION" \
+        --volume-id "$TARGET_VOLUME_ID" \
+        --description "$description" \
+        --query 'SnapshotId' --output text)" || die "create-snapshot ($role) failed"
+    [ -n "$snap_id" ] && [ "$snap_id" != "None" ] || die "create-snapshot ($role) returned no id"
+    log "waiting for $snap_id to complete"
+    aws ec2 wait snapshot-completed --region "$REGION" --snapshot-ids "$snap_id" \
+        || die "snapshot $snap_id ($role) did not complete"
 
-        log "register-image $ami_name ($role)"
-        ami_id="$(aws ec2 register-image --region "$REGION" \
-            --name "$ami_name" \
-            --description "$description" \
-            --architecture x86_64 \
-            --virtualization-type hvm \
-            --ena-support \
-            --boot-mode uefi \
-            --tpm-support v2.0 \
-            --imds-support v2.0 \
-            --root-device-name /dev/xvda \
-            --uefi-data "file://$UEFI_DATA" \
-            --block-device-mappings "[{\"DeviceName\":\"/dev/xvda\",\"Ebs\":{\"SnapshotId\":\"$snap_id\",\"VolumeType\":\"gp3\",\"Encrypted\":true,\"DeleteOnTermination\":true}}]" \
-            --query 'ImageId' --output text)" || die "register-image ($role) failed"
-        [ -n "$ami_id" ] && [ "$ami_id" != "None" ] || die "register-image ($role) returned no image id"
+    log "register-image $ami_name ($role)"
+    ami_id="$(aws ec2 register-image --region "$REGION" \
+        --name "$ami_name" \
+        --description "$description" \
+        --architecture x86_64 \
+        --virtualization-type hvm \
+        --ena-support \
+        --boot-mode uefi \
+        --tpm-support v2.0 \
+        --imds-support v2.0 \
+        --root-device-name /dev/xvda \
+        --uefi-data "file://$UEFI_DATA" \
+        --block-device-mappings "[{\"DeviceName\":\"/dev/xvda\",\"Ebs\":{\"SnapshotId\":\"$snap_id\",\"VolumeType\":\"gp3\",\"Encrypted\":true,\"DeleteOnTermination\":true}}]" \
+        --query 'ImageId' --output text)" || die "register-image ($role) failed"
+    [ -n "$ami_id" ] && [ "$ami_id" != "None" ] || die "register-image ($role) returned no image id"
 
-        aws ec2 create-tags --region "$REGION" --resources "$ami_id" \
-            --tags "Key=Name,Value=$ami_name" "Key=RootHash,Value=$roothash" "Key=Build,Value=safebox" "Key=Role,Value=$role" \
-            || log "WARNING: create-tags failed for $ami_id (image still registered)"
-        log "registered $role AMI: $ami_id ($snap_id)"
+    aws ec2 create-tags --region "$REGION" --resources "$ami_id" \
+        --tags "Key=Name,Value=$ami_name" "Key=RootHash,Value=$roothash" "Key=Build,Value=safebox" "Key=Role,Value=$role" \
+        || log "WARNING: create-tags failed for $ami_id (image still registered)"
+    log "registered $role AMI: $ami_id ($snap_id)"
 
-        # Return both IDs via globals (bash can't return strings).
-        _CAPTURE_AMI_ID="$ami_id"
-        _CAPTURE_SNAPSHOT_ID="$snap_id"
-    }
+    _CAPTURE_AMI_ID="$ami_id"
+    _CAPTURE_SNAPSHOT_ID="$snap_id"
+}
 
-    # --- Capture audit AMI (AMI A) ---
-    # The audit AMI was already written to the target disk in step 4a.
+# ---------------------------------------------------------------------------
+# Step 5: Two-AMI workflow
+#
+# AMI A (audit): SSH enabled, safebox-audit user present. Auditors boot this
+# to inspect the image, run checks, and verify it matches the spec.
+#
+# AMI B (production): same root as A plus the sealed flag. Deterministic: an
+# auditor who extracts AMI A's root, runs the seal script, and rebuilds the
+# verity disk must get the same root hash as AMI B.
+#
+# IMPORTANT: each image is snapshotted immediately after build-verity-root
+# writes it to the target disk, BEFORE the next image overwrites it. The
+# earlier code deferred both snapshots to a single step 5 after both images
+# were built, which meant the audit snapshot captured the production disk.
+#
+# Flow:
+#   5a. verify --audit → build-verity-root → snapshot+register audit AMI
+#   5b. seal chroot → verify (production) → build-verity-root → snapshot+register production AMI
+# ---------------------------------------------------------------------------
+
+# --- 5a: Audit AMI ---
+log "verify-image.sh --audit"
+bash "$COMMON/image/verify-image.sh" --audit "$ROOTFS" || die "verify-image.sh --audit failed"
+
+log "build-verity-root.sh (audit AMI)"
+: "${SOURCE_DATE_EPOCH:=0}"
+export SOURCE_DATE_EPOCH
+AUDIT_VERITY_OUT="$(bash "$COMMON/image/build-verity-root.sh" "$ROOTFS" "$TARGET" "$GRUB_HASH")" || die "build-verity-root.sh (audit) failed"
+echo "$AUDIT_VERITY_OUT" >&2
+AUDIT_ROOTHASH="$(printf '%s\n' "$AUDIT_VERITY_OUT" | sed -n 's/^ROOTHASH=\([0-9a-f]\{64\}\)$/\1/p' | head -n1)"
+[ -n "$AUDIT_ROOTHASH" ] || die "could not parse ROOTHASH from audit build"
+log "audit root hash: $AUDIT_ROOTHASH"
+
+# Snapshot audit AMI NOW, before the seal overwrites the target disk.
+if [ "$CAPTURE" -eq 1 ]; then
     capture_ami "safebox-audit-${DATE_TAG}-${AUDIT_ROOTHASH:0:8}" \
         "Safebox audit AMI (SSH enabled, root hash $AUDIT_ROOTHASH)" \
         "$AUDIT_ROOTHASH" "audit"
     AUDIT_AMI_ID="$_CAPTURE_AMI_ID"
     AUDIT_SNAPSHOT_ID="$_CAPTURE_SNAPSHOT_ID"
+fi
 
-    # --- Capture production AMI (AMI B) ---
-    # The production image was written to the target disk in step 4b (after seal).
+# --- 5b: Seal and build production AMI ---
+log "safebox-seal-image.sh --chroot $ROOTFS"
+bash "$COMMON/seal/safebox-seal-image.sh" --chroot "$ROOTFS" || die "safebox-seal-image.sh failed"
+
+log "verify-image.sh (production)"
+bash "$COMMON/image/verify-image.sh" "$ROOTFS" || die "verify-image.sh (production) failed"
+
+log "build-verity-root.sh (production AMI)"
+VERITY_OUT="$(bash "$COMMON/image/build-verity-root.sh" "$ROOTFS" "$TARGET" "$GRUB_HASH")" || die "build-verity-root.sh (production) failed"
+echo "$VERITY_OUT" >&2
+ROOTHASH="$(printf '%s\n' "$VERITY_OUT" | sed -n 's/^ROOTHASH=\([0-9a-f]\{64\}\)$/\1/p' | head -n1)"
+[ -n "$ROOTHASH" ] || die "could not parse ROOTHASH from production build"
+ROOTHASH8="${ROOTHASH:0:8}"
+log "production root hash: $ROOTHASH"
+
+# Snapshot production AMI.
+if [ "$CAPTURE" -eq 1 ]; then
     capture_ami "safebox-${DATE_TAG}-${ROOTHASH8}" \
         "Safebox production AMI (sealed, root hash $ROOTHASH)" \
         "$ROOTHASH" "production"

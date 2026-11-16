@@ -1,0 +1,222 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * safecloud-pack — Pack a Safecloud chunk directory into a single .safecloud file.
+ *
+ * Usage:
+ *   safecloud-pack <chunk-dir> <output.safecloud>
+ *   safecloud-pack --unpack <input.safecloud> <output-dir>
+ *
+ * Pack mode: reads all {shard}/{cid}.bin files from the chunk directory,
+ * concatenates them with an index, and writes a single .safecloud archive.
+ * The archive can sit anywhere — a local file, S3, a CDN, a USB drive,
+ * IndexedDB — and the Archive storage backend reads chunks from it by
+ * seeking to the indexed offset.
+ *
+ * Unpack mode: reads a .safecloud archive and writes the chunks back to
+ * the shard directory layout.
+ *
+ * Format:
+ *   [4 bytes magic "SFCL"]
+ *   [2 bytes version (uint16 BE, currently 1)]
+ *   [chunk0 bytes][chunk1 bytes]...[chunkN bytes]
+ *   [index JSON: { cids: [{cid, offset, length}, ...], manifest: {...} }]
+ *   [4 bytes index offset (uint32 BE)]
+ *   [4 bytes magic "SFCL"]
+ */
+
+var fs   = require('fs');
+var path = require('path');
+
+var MAGIC   = Buffer.from('SFCL');
+var VERSION = 1;
+
+// ── Args ─────────────────────────────────────────────────────────────────────
+
+var argv = process.argv.slice(2);
+
+if (argv[0] === '--help' || argv[0] === '-h' || argv.length < 2) {
+    process.stderr.write(
+        'Usage:\n' +
+        '  safecloud-pack <chunk-dir> <output.safecloud>   Pack chunks into archive\n' +
+        '  safecloud-pack --unpack <input.safecloud> <dir> Unpack archive to directory\n'
+    );
+    process.exit(argv[0] === '--help' || argv[0] === '-h' ? 0 : 1);
+}
+
+if (argv[0] === '--unpack') {
+    unpack(argv[1], argv[2]);
+} else {
+    pack(argv[0], argv[1]);
+}
+
+// ── Pack ─────────────────────────────────────────────────────────────────────
+
+function pack(chunkDir, outFile) {
+    chunkDir = path.resolve(chunkDir);
+    outFile  = path.resolve(outFile);
+
+    if (!fs.existsSync(chunkDir) || !fs.statSync(chunkDir).isDirectory()) {
+        process.stderr.write('Error: chunk directory does not exist: ' + chunkDir + '\n');
+        process.exit(1);
+    }
+
+    // Collect all chunk files
+    var entries = [];
+    var shards  = fs.readdirSync(chunkDir).filter(function (e) {
+        return e.length === 2 && fs.statSync(path.join(chunkDir, e)).isDirectory();
+    });
+
+    shards.forEach(function (shard) {
+        var shardPath = path.join(chunkDir, shard);
+        fs.readdirSync(shardPath).forEach(function (fname) {
+            if (fname.endsWith('.bin')) {
+                var cid  = fname.slice(0, -4);
+                var full = path.join(shardPath, fname);
+                var size = fs.statSync(full).size;
+                entries.push({ cid: cid, file: full, size: size });
+            }
+        });
+    });
+
+    if (entries.length === 0) {
+        process.stderr.write('Error: no .bin chunk files found in ' + chunkDir + '\n');
+        process.exit(1);
+    }
+
+    // Sort by CID for deterministic output
+    entries.sort(function (a, b) { return a.cid < b.cid ? -1 : a.cid > b.cid ? 1 : 0; });
+
+    // Load manifest if present
+    var manifest = null;
+    var markerPath = path.join(chunkDir, '.safecloud-volume');
+    if (fs.existsSync(markerPath)) {
+        try { manifest = JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch (e) {}
+    }
+
+    // Write the archive
+    var fd = fs.openSync(outFile, 'w');
+
+    // Header: magic + version
+    var header = Buffer.alloc(6);
+    MAGIC.copy(header, 0);
+    header.writeUInt16BE(VERSION, 4);
+    fs.writeSync(fd, header);
+
+    var offset = 6; // current write position (after header)
+    var indexEntries = [];
+
+    for (var i = 0; i < entries.length; i++) {
+        var e   = entries[i];
+        var buf = fs.readFileSync(e.file);
+
+        fs.writeSync(fd, buf);
+        indexEntries.push({ cid: e.cid, offset: offset, length: buf.length });
+        offset += buf.length;
+
+        if ((i + 1) % 100 === 0 || i === entries.length - 1) {
+            process.stderr.write('  packed ' + (i + 1) + '/' + entries.length + ' chunks\n');
+        }
+    }
+
+    // Write the index
+    var indexOffset = offset;
+    var indexObj = {
+        version:  VERSION,
+        cids:     indexEntries,
+        manifest: manifest,
+        packedAt: new Date().toISOString()
+    };
+    var indexBuf = Buffer.from(JSON.stringify(indexObj), 'utf8');
+    fs.writeSync(fd, indexBuf);
+
+    // Trailer: index offset (uint32 BE) + magic
+    var trailer = Buffer.alloc(8);
+    trailer.writeUInt32BE(indexOffset, 0);
+    MAGIC.copy(trailer, 4);
+    fs.writeSync(fd, trailer);
+
+    fs.closeSync(fd);
+
+    var totalSize = indexOffset + indexBuf.length + 8;
+    process.stderr.write(
+        'safecloud-pack: done\n' +
+        '  chunks:  ' + entries.length + '\n' +
+        '  size:    ' + Math.round(totalSize / 1024 / 1024) + ' MB\n' +
+        '  output:  ' + outFile + '\n'
+    );
+}
+
+// ── Unpack ───────────────────────────────────────────────────────────────────
+
+function unpack(archiveFile, outDir) {
+    archiveFile = path.resolve(archiveFile);
+    outDir      = path.resolve(outDir);
+
+    if (!fs.existsSync(archiveFile)) {
+        process.stderr.write('Error: archive file does not exist: ' + archiveFile + '\n');
+        process.exit(1);
+    }
+
+    var fd   = fs.openSync(archiveFile, 'r');
+    var stat = fs.fstatSync(fd);
+
+    // Read trailer
+    var trailer = Buffer.alloc(8);
+    fs.readSync(fd, trailer, 0, 8, stat.size - 8);
+
+    if (!trailer.slice(4, 8).equals(MAGIC)) {
+        process.stderr.write('Error: not a valid .safecloud archive (bad trailing magic)\n');
+        process.exit(1);
+    }
+
+    var indexOffset = trailer.readUInt32BE(0);
+    var indexLen    = stat.size - 8 - indexOffset;
+
+    var indexBuf = Buffer.alloc(indexLen);
+    fs.readSync(fd, indexBuf, 0, indexLen, indexOffset);
+
+    var index;
+    try {
+        index = JSON.parse(indexBuf.toString('utf8'));
+    } catch (e) {
+        process.stderr.write('Error: cannot parse archive index: ' + e.message + '\n');
+        process.exit(1);
+    }
+
+    var cids = index.cids || [];
+    process.stderr.write('safecloud-pack --unpack: ' + cids.length + ' chunks\n');
+
+    fs.mkdirSync(outDir, { recursive: true });
+
+    for (var i = 0; i < cids.length; i++) {
+        var entry = cids[i];
+        var shard = entry.cid.slice(0, 2);
+        var shardDir = path.join(outDir, shard);
+
+        if (!fs.existsSync(shardDir)) fs.mkdirSync(shardDir, { recursive: true });
+
+        var chunkBuf = Buffer.alloc(entry.length);
+        fs.readSync(fd, chunkBuf, 0, entry.length, entry.offset);
+        fs.writeFileSync(path.join(shardDir, entry.cid + '.bin'), chunkBuf);
+
+        if ((i + 1) % 100 === 0 || i === cids.length - 1) {
+            process.stderr.write('  unpacked ' + (i + 1) + '/' + cids.length + '\n');
+        }
+    }
+
+    // Write manifest if present
+    if (index.manifest) {
+        fs.writeFileSync(
+            path.join(outDir, '.safecloud-volume'),
+            JSON.stringify(index.manifest, null, 2) + '\n'
+        );
+    }
+
+    fs.closeSync(fd);
+
+    process.stderr.write(
+        'safecloud-pack --unpack: done\n' +
+        '  output:  ' + outDir + '\n'
+    );
+}

@@ -1,0 +1,64 @@
+# safebox-sealed-ssh.service — Prevent SSH from starting on sealed images.
+#
+# This unit runs early in boot, BEFORE ssh.service can start. It checks
+# for /etc/safebox/sealed; if the flag is absent (audit AMI), it exits
+# silently and SSH starts normally.
+#
+# On a sealed (production) box it masks and disables SSH units in the
+# tmpfs overlay so that SSH never starts, not even briefly. The SSH
+# binaries, configs, and audit user home are also whited out from the
+# overlay so no userspace process can find them.
+#
+# This is the "prevention" half of production hardening. The "lockdown"
+# half (kernel.modules_disabled, hidepid) is in safebox-sealed-boot.service
+# which runs later, after all modules are loaded.
+#
+# Why a separate unit: safebox-sealed-boot.service must run AFTER
+# multi-user.target (so every kernel module is loaded before it sets
+# modules_disabled=1). But ssh.service is IN multi-user.target, so a
+# single unit cannot be both After=multi-user.target and Before=ssh.service
+# without creating a dependency cycle. Splitting the work into an early
+# unit (this one) and a late unit (sealed-boot) resolves that.
+
+[Unit]
+Description=Safebox sealed-image SSH prevention
+# Run after filesystems are mounted (we read /etc/safebox/sealed) but
+# BEFORE SSH can start. This ordering is the whole point of this unit.
+After=local-fs.target
+Before=ssh.service ssh.socket sshd.service
+# If this unit is not ready, SSH must wait — not skip the dependency.
+# (DefaultDependencies=yes already gives us the right conflict/ordering
+# with shutdown targets.)
+ConditionPathExists=/etc/safebox/sealed
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+ExecStart=/bin/bash -euc '\
+    echo "safebox-sealed-ssh: sealed image detected, preventing SSH from starting"; \
+    \
+    # Mask the units so systemd will not start them this boot.             \
+    systemctl mask ssh.service ssh.socket sshd.service 2>/dev/null || true; \
+    \
+    # Remove SSH binaries from the overlay. This creates whiteout          \
+    # entries in the upper layer, hiding the verity-root copies.           \
+    rm -f /usr/sbin/sshd /usr/bin/ssh /usr/bin/scp \
+          /usr/bin/sftp /usr/bin/ssh-keygen /usr/bin/ssh-add \
+          /usr/bin/ssh-agent /usr/bin/ssh-keyscan 2>/dev/null || true; \
+    \
+    # Remove SSH config directory and PAM config.                          \
+    rm -rf /etc/ssh 2>/dev/null || true; \
+    rm -f /etc/pam.d/sshd 2>/dev/null || true; \
+    \
+    # Remove the safebox-audit user home directory from the overlay.       \
+    rm -rf /home/safebox-audit 2>/dev/null || true; \
+    \
+    echo "safebox-sealed-ssh: SSH masked in overlay before it could start"'
+
+NoNewPrivileges=yes
+ProtectHome=no
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

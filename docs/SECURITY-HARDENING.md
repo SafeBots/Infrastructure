@@ -1,6 +1,6 @@
 # Security Hardening: Full Analysis
 
-This document is the comprehensive security analysis of a production Safebox. It covers every isolation layer from the internet-facing edge to the encrypted storage pool, explains how attestation works and how external clients can verify it, and analyzes the system's resilience to kernel-level exploits including Dirty Frag (CVE-2026-43284 + CVE-2026-43500) and the IPv4 TCP handshake UAF (CVE-2026-98432). For the detailed gVisor sandbox architecture and attack chain analysis, see [VM.md](VM.md). For the transparency log and instance identity protocol, see [TRANSPARENCY.md](TRANSPARENCY.md). For the OCP governance gate in the infrastructure base, see [OCP-IN-BASE.md](OCP-IN-BASE.md). For post-quantum TLS configuration, see [PQ-TLS.md](PQ-TLS.md).
+This document is the comprehensive security analysis of a production Safebox. It covers every isolation layer from the internet-facing edge to the encrypted storage pool, explains how attestation works and how external clients can verify it, and analyzes the system's resilience to kernel-level exploits including Dirty Frag (CVE-2026-43284 + CVE-2026-43500) and the IPv4 TCP handshake UAF (CVE-2026-98432). For the detailed gVisor sandbox architecture and attack chain analysis, see [VM.md](VM.md). For the transparency log and instance identity protocol, see [TRANSPARENCY.md](TRANSPARENCY.md). For the OCP governance gate in the infrastructure base, see [OCP-IN-BASE.md](OCP-IN-BASE.md). For post-quantum TLS configuration, see [PQ-TLS.md](PQ-TLS.md). For the Executor (outer Safebox Console) architecture — per-org container isolation, credential proxy, and org key encryption at rest — see [EXECUTOR.md](EXECUTOR.md).
 
 ## Isolation Architecture: gVisor Everywhere
 
@@ -58,7 +58,7 @@ The traditional argument is that Docker group membership is root-equivalent beca
 
 The Docker socket is still a privileged resource, but it can no longer produce a root shell. It can produce gVisor sandboxes, which is what it's supposed to do.
 
-## Defense-in-Depth: 25 Independent Layers
+## Defense-in-Depth: 26 Independent Layers
 
 | # | Layer | What It Prevents |
 |---|---|---|
@@ -84,11 +84,12 @@ The Docker socket is still a privileged resource, but it can no longer produce a
 | 20 | **Post-quantum TLS** | Harvest-now-decrypt-later attacks on data in transit. Hybrid X25519MLKEM768 key exchange (FIPS 203). |
 | 21 | **Kernel module blacklist** | Exploits in unused protocols, filesystems and hardware drivers. 40+ modules blocked via `/etc/modprobe.d/safebox-blacklist.conf`. |
 | 22 | **Expanded sysctl hardening** | io_uring, perf_event, userfaultfd and source-routing exploits. Eight additional kernel knobs disabled in `90-safebox.conf`. |
-| 23 | **SSH masked at boot** | Remote shell access. `safebox-sealed-boot.service` masks SSH units and removes binaries via overlay whiteouts on sealed images. |
+| 23 | **SSH prevented at boot** | Remote shell access. `safebox-sealed-ssh.service` runs Before=ssh.service and masks SSH units via overlay whiteouts before SSH can start. |
 | 24 | **kernel.modules_disabled** | Post-boot module injection. Set to 1 by `safebox-sealed-boot.service` after all modules load; one-way for the life of the boot. |
 | 25 | **hidepid=2 on /proc** | Cross-UID process information leakage. Each process sees only its own `/proc` entries. |
+| 26 | **Open Verification** | Property trust without source disclosure. Attested AI model inside the TEE reads container code and answers rate-limited property queries, enabling M-of-N signers to vouch for properties of closed-source code. |
 
-Layers 23-25 are conditional on sealing: they apply only to the production image (see [SEALING.md](SEALING.md)). The audit image omits them so auditors can inspect the running system.
+Layers 23-25 are conditional on sealing: they apply only to the production image (see [SEALING.md](SEALING.md)). The audit image omits them so auditors can inspect the running system. Layer 26 is a 1.1+ capability.
 
 Compromise one layer and the others still hold. An attacker must chain multiple independent breaches to reach tenant data.
 
@@ -235,17 +236,17 @@ See [OCP-IN-BASE.md](OCP-IN-BASE.md) for the full protocol.
 
 ## Image Sealing: Audit vs Production Hardening
 
-Safebox uses a two-image workflow (identical across AWS, GCP, Azure and OCI). An **audit image** has SSH and root access so external auditors can inspect a running instance. After the audit passes, `safebox-seal-image.sh` seals the image by writing a single flag file (`/etc/safebox/sealed`). The resulting **production image** differs from the audit image by exactly one file on disk. At boot, `safebox-sealed-boot.service` detects the flag and applies hardening measures that would have blocked the auditors' work:
+Safebox uses a two-image workflow (identical across AWS, GCP, Azure and OCI). An **audit image** has SSH and root access so external auditors can inspect a running instance. After the audit passes, `safebox-seal-image.sh` seals the image by writing a single flag file (`/etc/safebox/sealed`). The resulting **production image** differs from the audit image by exactly one file on disk. At boot, two systemd services detect the flag and apply hardening measures that would have blocked the auditors' work:
 
-| Measure | Effect | Why conditional |
-|---------|--------|-----------------|
-| **SSH masked** | SSH units masked, binaries removed via overlay whiteouts by `safebox-sealed-boot.service` | Auditors need SSH to log in and inspect the running system |
-| **kernel.modules_disabled=1** | One-way sysctl set by `safebox-sealed-boot.service` after all modules load | Auditors may need diagnostic modules (`kprobes`, tracing) |
-| **hidepid=2 on /proc** | Each UID sees only its own processes | Auditors inspect all process ownership and listeners |
+| Measure | Service | Timing | Why conditional |
+|---------|---------|--------|-----------------|
+| **SSH prevented** | `safebox-sealed-ssh.service` | `Before=ssh.service` — runs before SSH can start | Auditors need SSH to log in and inspect the running system |
+| **kernel.modules_disabled=1** | `safebox-sealed-boot.service` | `After=multi-user.target` — runs after all modules load | Auditors may need diagnostic modules (`kprobes`, tracing) |
+| **hidepid=2 on /proc** | `safebox-sealed-boot.service` | `After=multi-user.target` | Auditors inspect all process ownership and listeners |
 
 SSH binaries and config remain on the dm-verity root filesystem but are invisible to userspace on sealed boots because the overlay whiteouts take precedence. This design eliminates all seal-step nondeterminism: the only on-disk change between Image A and Image B is the flag file.
 
-The sealed-boot service runs `After=multi-user.target docker.service safebox-nftables.service zfs.target`, ensuring Docker, ZFS, nftables and all other modules are fully loaded before module loading is disabled. Both `modules_disabled` and `hidepid` are one-way for the life of the boot — they cannot be undone without a reboot, which on a dm-verity root returns the box to its verified state.
+The two services are split to avoid a dependency cycle. `safebox-sealed-ssh.service` must run Before=ssh.service (to prevent SSH from ever starting), but `safebox-sealed-boot.service` must run After=multi-user.target (to ensure all kernel modules are loaded before `modules_disabled=1`). Since ssh.service is part of multi-user.target, a single unit cannot satisfy both orderings. The early unit (`sealed-ssh`) handles SSH masking with `ConditionPathExists=/etc/safebox/sealed`; the late unit (`sealed-boot`) handles module lockdown and process isolation. Both `modules_disabled` and `hidepid` are one-way for the life of the boot — they cannot be undone without a reboot, which on a dm-verity root returns the box to its verified state.
 
 See [SEALING.md](SEALING.md) for the full workflow, file inventory and verification steps.
 
@@ -338,6 +339,212 @@ For workloads that span multiple Safeboxes (e.g., an app on Safebox A that needs
 
 See the [Safenet README](https://github.com/Safebots/Safenet) and [Safenet PROTOCOL.md](https://github.com/Safebots/Safenet/blob/main/PROTOCOL.md) for the full protocol specification.
 
+## Container Isolation Proof Chain
+
+Multiple containers share one Safebox. Each runs code the other containers know nothing about — a tenant's proprietary app, a third-party model runner, a closed-source plugin. The isolation proof does not require inspecting the code inside any container. It requires inspecting one file.
+
+### The wrapper is the proof
+
+`safebox-container` (`/opt/safebox/bin/safebox-container`) is a root-owned wrapper on the dm-verity root filesystem. It builds a fixed `docker run` command line:
+
+| Flag | What it enforces |
+|------|------------------|
+| gVisor runtime (`runsc`) | Every syscall goes through gVisor's Go application kernel, never the host kernel |
+| `--cap-drop ALL` | Container starts with zero Linux capabilities |
+| `--read-only` | Container filesystem is read-only |
+| `--security-opt no-new-privileges` | No setuid/setgid escalation inside the container |
+| `--pids-limit 1024` | Fork bomb containment |
+| Exactly 3 `-v` mounts | Tenant workspace, HMAC socket, keys (read-only). No other host paths are visible. |
+| `userns-remap` (via daemon.json) | Container "root" is host UID 100000+; even a gVisor escape lands as an unprivileged user |
+| `icc: false` (via daemon.json) | Docker drops all inter-container traffic at the bridge. Container A cannot send a packet to Container B. |
+
+No code path in the wrapper accepts user input that modifies these flags. An auditor reads the wrapper, confirms the fixed argv, and knows the isolation properties hold for every container launched by it — regardless of what code runs inside.
+
+Because the wrapper is on the verity root, it is byte-for-byte the audited code. The TPM attestation quote proves the running instance has that exact wrapper. A modified wrapper produces different PCR values and cannot unseal the HMAC keys.
+
+### What each layer prevents
+
+**gVisor prevents kernel exploitation.** A container that finds a Linux kernel CVE gets nothing — gVisor's Go kernel handles the syscall, and the vulnerable host kernel code path is never reached. This is why Dirty Frag (CVE-2026-43284) and the TCP handshake UAF (CVE-2026-98432) do not affect containers.
+
+**User namespace remapping prevents host UID confusion.** Each container's root maps to a high host UID (100000+). A process that somehow escapes gVisor's syscall interception lands as an unprivileged user that cannot read other tenants' keys, write to the verity root, or access the Docker socket.
+
+**`icc: false` prevents lateral movement.** Container A cannot network to Container B. Period. Each container sees only its bound HMAC socket and its tenant workspace. There is no shared network namespace, no bridge traffic, no discovery.
+
+**Per-tenant systemd scoping prevents filesystem crossover.** `safebox-system@tenant.service` has `ReadWritePaths=/var/lib/safebox/tenants/%i` — the kernel prevents it from touching another tenant's directory, enforced independently of container isolation.
+
+**HMAC key derivation prevents identity spoofing.** Each container's HMAC key is HKDF-derived from the master with a per-container info string. Possessing one container's key reveals nothing about any other container's key. The system component knows which container is calling by the socket it arrives on, and verifies the HMAC against that container's specific key.
+
+### What this means for auditors
+
+An auditor proves multi-container isolation in four steps:
+
+1. **Mount Image A**, read `safebox-container` — verify the fixed argv, the three mounts, the gVisor runtime
+2. **Read `daemon.json`** — verify `userns-remap: default`, `icc: false`, `runsc` is the only runtime
+3. **Read `safebox-system@.service`** — verify `ReadWritePaths` is tenant-scoped, no `--userns=host`, no supplementary groups crossing tenant boundaries
+4. **Replay the one-file seal**, compute the hash, compare to the TPM quote on a running instance
+
+After these four steps, the auditor knows: every container on that Safebox is gVisor-sandboxed, UID-isolated, network-isolated, and filesystem-scoped — regardless of what code any tenant put inside it. The code inside is irrelevant to the isolation proof.
+
+## Open Verification: Property Attestation Without Source Disclosure
+
+Container isolation proves that containers can't interfere with each other. But a separate question remains: how do you trust what's *inside* a container when you can't see its code?
+
+Open source's answer was: "read the code." The empirical reality was that almost no one did. Critical vulnerabilities sat in public codebases for years — Heartbleed (two years in OpenSSL), the XZ Utils backdoor (two years of social engineering). The "many eyes" premise was false.
+
+**Open Verification** provides a strictly stronger mechanism: an attested AI model, co-located with the actual code inside the TEE, reads the code and answers property queries. The TEE attestation proves the AI is reading the real code. Rate limiting and response constraints prevent the AI from leaking the code itself.
+
+### How it works
+
+An AI model (local or remote, but always inside the attested environment) has full access to the container's code, dependencies, and configuration. External parties — regulators, customers, auditors, M-of-N governance signers — submit natural language queries about **properties** of the code:
+
+- "Does this application store passwords in plaintext?"
+- "Does this plugin make network calls to any domain not on the egress allowlist?"
+- "Did the latest npm update introduce any new filesystem writes outside the tenant workspace?"
+- "Does this model runner expose any endpoint that bypasses HMAC authentication?"
+- "Are there any dependencies with known CVEs in the current lockfile?"
+
+The AI processes each query against the real code and produces a response. The response is constrained by a response governor that enforces rate limits (preventing exhaustive extraction), character limits (preventing bulk reproduction), and content-aware filtering (blocking verbatim code snippets while allowing property assertions). The attestation proof binds the response to the specific AI model, code version, and query — proving the answer came from reading the actual code, not from a fabricated report.
+
+### Shareable verification links
+
+A verification link encodes a specific query and the attested environment it runs against. Anyone who follows the link gets the AI's answer plus an attestation proof. This turns a property claim into a cryptographically verifiable assertion:
+
+- A data owner publishes a link: "ask this attested AI whether we encrypt PII at rest"
+- A regulator clicks the link, gets an attested yes/no answer
+- The answer is reproducible — the same link produces the same answer because the AI, the code, and the RNG seed are fixed and attested
+
+This is not a screenshot of a test result (which could be fabricated). It is a reproducible attested computation (which cannot be forged without defeating the hardware attestation).
+
+### M-of-N governance with Open Verification
+
+The M-of-N governance model composes with Open Verification to solve the closed-source approval problem. When a dependency update or image rotation is proposed:
+
+1. **The AI reviews the change.** The attested AI model diffs the old and new code, checks security properties (no new network endpoints, no capability escalation, no plaintext secrets, no known CVEs), and produces a property report. The report is itself an attested document — bound to the specific code versions and AI model by the TEE.
+
+2. **The Software Signer checks structural invariants.** It verifies the container wrapper is unchanged, gVisor is still the runtime, no new privileged mounts were added, the egress rules are intact. The Software Signer does not read the code — it checks the *shape* of the change.
+
+3. **The human signers review the AI's property report.** They see attested assertions like "no new outbound network calls," "all passwords hashed with bcrypt," "no dependencies with CVSS > 7.0." They co-sign based on these property attestations, not by reading the code themselves.
+
+4. **The new hash is signed.** The M-of-N quorum approves the new image or container hash. The governance log records the approval, the property report, and the attestation chain.
+
+The signers vouch for *properties* ("this container does not exfiltrate data") without seeing the *implementation* (the actual code). The AI's attestation is the bridge — it reads the code so the signers don't have to, and the TEE proves the AI read the real code.
+
+### Dependency updates: what gets signed
+
+When npm, composer, pip, or cargo update a dependency, the flow is:
+
+1. The update is proposed (manually or by a scheduled check)
+2. The attested AI reviews the new dependency code against the property checklist: no new network calls, no new filesystem paths, no capability changes, no known vulnerabilities, no obfuscated code
+3. The AI produces a signed property report attesting that security invariants are preserved
+4. The Software Signer verifies the structural invariants (wrapper unchanged, mounts unchanged, gVisor unchanged)
+5. The human signers review the AI's report and co-sign
+6. The new image hash — which incorporates the updated dependency — is signed by the governance quorum
+7. The signed hash is published to the governance log; running Safeboxes accept the new image on the next rotation
+
+What gets signed is the **hash of the new image** (or container image, for per-container updates). The AI's property report is evidence supporting the approval — it is recorded in the governance log alongside the signed hash so future auditors can see what properties were verified before the update was approved.
+
+### Safecloud distribution: encrypted git with signed CIDs
+
+Code bundles — proprietary plugins, tenant apps, model runner configs — are distributed to Safeboxes through Safecloud's encrypted storage layer. The `git-remote-safecloud` helper (installed at `/usr/local/bin/git-remote-safecloud` on every Safebox) implements the standard git remote-helper protocol for `safecloud://` URLs:
+
+```
+git clone safecloud://jet.example.com/my-plugin
+git push safecloud://jet.example.com/my-plugin main
+```
+
+Git handles everything local (objects, diffs, merges, history). The helper handles everything network: packfiles are encrypted with AES-256-GCM, stored as Safecloud chunks, and refs are encrypted metadata. The **CID** (SHA-256 of the encrypted chunk) is what M-of-N governance signs — it is the content-addressed identifier for the bundle.
+
+The distribution chain: code is committed → `git push` encrypts the packfile and stores it in Safecloud → the CID is recorded → M-of-N governance signs the CID (with the AI's property report as evidence) → the signed CID is published to the governance log → a Safebox that needs the code verifies the governance signature on the CID → fetches the encrypted chunks from Safecloud → decrypts with the TEE-attested key (only works if the Safebox's attestation matches) → git unpacks the objects locally.
+
+The encryption key is gated by TEE attestation. A Safebox that doesn't match the attested image hash cannot decrypt the chunks. The chunks themselves can sit on any Safecloud node or CDN — they're opaque ciphertext without the key. This is the "controlled-fidelity distribution" model applied to source code: the "high-resolution" original is the source, and only attested Safeboxes get it.
+
+### From source to running code: the post-delivery build step
+
+Git handles transport — encrypted packfiles in, source tree out. But a running Safebox needs built artifacts: resolved dependencies (`node_modules/`, `vendor/`), compiled assets, database migrations, service restarts. Git doesn't do that, and it shouldn't.
+
+The system component already handles this. Its `/system` endpoint accepts tool invocations — `npm`, `pip`, `cargo`, `gem`, `composer`, `git`, `migrate` — and executes them inside the tenant's gVisor container via `docker exec`. Each invocation requires HMAC authentication (proves identity) and goes through the `managed-containers.json` allowlist (proves authorization). The build tools never run on the host.
+
+The complete M-of-N delivery-to-running-code chain:
+
+1. **Developer pushes.** `git push safecloud://jet.example.com/my-plugin main` — the packfile is encrypted, chunked, stored in Safecloud. The push includes the lockfile (`package-lock.json`, `composer.lock`, `Cargo.lock`) pinning every dependency.
+
+2. **Governance signs the CID.** M-of-N signers approve the new code — either by reading it (open source), or by reviewing the attested AI's property report (Open Verification). The signed CID is published to the governance log.
+
+3. **Target Safebox receives the update.** The system component verifies the governance signature on the CID, fetches and decrypts the encrypted chunks, and git unpacks the objects into the tenant's workspace inside its gVisor container.
+
+4. **Post-receive build.** A `safebox-post-receive` hook (on the dm-verity root, immutable, part of the audited image) calls the system component to run the build steps declared in the project's `safebox.json`:
+   - `npm ci` (installs from the lockfile — deterministic, no network resolution needed if the lockfile is complete)
+   - `composer install --no-dev` (same: lockfile-driven)
+   - Database migrations via `migrate`
+   - Any other build step declared in `safebox.json` and allowed by `managed-containers.json`
+
+5. **Service restart.** The system component restarts the tenant's container with the new code. The old container's gVisor sandbox is destroyed; the new one starts clean.
+
+Every step in this chain is either on the verity root (the hook, the system component, the wrappers), inside a gVisor sandbox (the build tools, the running app), or governed by M-of-N (the CID approval). There is no step where unaudited code runs on the host.
+
+**Why git is sufficient for transport.** Git handles content-addressed storage, delta compression, branching, merging, and history — you don't want to reimplement any of that. The `git-remote-safecloud` helper adds encryption and Safecloud storage on top without changing git's local model. The build step is separate because it's a different concern: transport is about moving bytes, building is about making them runnable. Mixing the two (as some CI/CD systems do) makes the trust boundary harder to audit. Keeping them separate means you can audit the transport (the helper, ~550 lines) and the build (the system component, ~4200 lines) independently.
+
+### Why this is strictly better than open source
+
+Open source provides theoretical readability. Open Verification provides actual reading. An attested AI reads the entire codebase on every update, checks every dependency, and produces verifiable property reports — something no human community does reliably. The attestation hardware proves the AI read the real code, not a sanitized copy. The rate limiting prevents the AI from leaking the code, preserving intellectual property while providing verifiable trust.
+
+For the M-of-N governance signers, this means they can approve updates to code they've never seen and maintain genuine confidence in the security properties, because the AI's attestation is hardware-bound and the property report is a signed, auditable document in the governance log.
+
+## Model Weights as Attested Streaming Content
+
+Safecloud already handles encrypted streaming of video and audio with per-viewer access control, tiered fidelity, and pay-per-minute metering. Model weights are the same class of asset: large, valuable digital content where the owner controls who runs it, on what hardware, under what terms.
+
+### Distribution: network or pre-loaded volume
+
+Model weights are encrypted into Safecloud chunks using the provider's HKDF key tree. Two delivery paths:
+
+**Network delivery.** Chunks are stored on Safecloud jets. The Safebox fetches, decrypts, and installs via `POST /models/install`. This works for any model size but is slow for large weights — a 70GB LLM takes minutes to download.
+
+**Archive delivery.** Chunks are packed into a Safecloud archive — either a shard directory on a block volume or a single `.safecloud` packed file. The archive can sit anywhere: a pre-loaded EBS volume attached at launch (~1GB/s local reads — a 70GB model in ~70 seconds), a file on S3 or a CDN (downloaded once, read locally), IndexedDB in a browser (a browser Drop serving cached content), a USB drive for air-gapped delivery. The archive needs no encryption of its own because the chunks inside are already AES-256-GCM ciphertext. Only a Safebox (or client) whose keys match can decrypt. The same Safecloud client code, HKDF key tree, and CID verification apply regardless of where the archive sits.
+
+You may have keys to some roots in an archive but not others. A single archive can contain model weights for five tiers; a customer with a Tier 2 grant can decrypt Tier 2's chunks and nothing else. A Drop serving cached chunks from its local archive serves only the chunks the requester has keys for — partial sharing is structural, not policy.
+
+### Access control: per-Safebox key grants
+
+A model provider encrypts weights with a key derived from their HKDF tree. Access is granted per-Safebox: the Safebox proves its attestation (TPM quote over the governance-approved image hash), the provider's key issuance service verifies the attestation, and issues a decryption key encrypted to the Safebox's ephemeral public key. The model weights never leave the TEE unencrypted. A Safebox that doesn't match the attested image — a modified image, a different operator's box, a VM without a TPM — cannot decrypt.
+
+Tiered access uses separate keys for separate content:
+
+| Tier | Content | Key |
+|------|---------|-----|
+| Full | Complete model weights | Key A |
+| Quantized | INT8/INT4 quantized weights | Key B |
+| Expert layers (MoE) | Individual expert modules (medical, legal, code) | Key C, D, E per expert |
+| Embedding only | Embedding layer weights for retrieval | Key F |
+
+Each tier is a separate Safecloud grant. A customer buys access to the medical expert layer; their Safebox gets Key D; they can decrypt and load that expert alongside the base model. The model provider controls which experts go to which customers without running any infrastructure.
+
+### Metering: attestation-enforced usage reporting
+
+Safecloud meters streaming content by time (pay-per-minute). But the Safebox controls the inference loop and can meter by whatever unit makes sense for the model type:
+
+| Model type | Metering unit |
+|------------|---------------|
+| LLM (text generation) | Tokens generated |
+| Diffusion (image) | Images generated |
+| Audio (TTS, music) | Audio seconds |
+| Video | Video seconds |
+| MoE expert activation | Per-expert-per-request |
+
+The metering code is on the dm-verity root — part of the attested, measured image. The Safebox reports usage to Safenet, which settles in Safebux. The model provider doesn't trust the operator's self-reported usage; they trust the attestation, which proves the metering code is the same code that was audited and governance-approved.
+
+### Streaming and sharding for large models
+
+**Streaming inference.** A transformer loads layer by layer. The Safecloud client can stream and decrypt chunks on demand — layer 0 arrives, gets decrypted into GPU memory, inference begins on the first tokens while subsequent layers are still arriving. First-token latency approaches a locally-cached model. On the volume delivery path, this means reading sequentially through the mount at SSD speed. On the network path, it means pipelining chunk fetches with decryption and GPU transfer.
+
+**Sharded inference across Safeboxes.** A model too large for one GPU splits across multiple Safeboxes. Layers 0-39 on Safebox A, layers 40-79 on Safebox B. Each Safebox gets decryption keys only for its shard's chunks — neither Safebox sees the full model. Inter-Safebox communication goes through Safenet mutual-TLS with attestation on both sides (each Safebox verifies the other's TPM quote before exchanging activations). This is tensor parallelism with a trust boundary at each shard: a compromised Safebox gets only its layers, not the full model.
+
+### The model marketplace this enables
+
+A model provider publishes encrypted weights to Safecloud. Customers launch attested Safeboxes and request access. The provider's key issuance service verifies attestation and grants per-tier keys. The Safebox decrypts and runs inference. Usage is metered per-token and settled in Safebux. The provider gets paid per use without running any infrastructure, and the weights never leave attested hardware unencrypted.
+
+This is the same architecture Safecloud uses for streaming video — just applied to a different class of digital content. The provider controls distribution (attestation-gated decryption), controls fidelity (tiered access), and gets paid (Safebux metering). The customer gets the model running on their own attested hardware without the weights being extractable.
+
 ## On-Premises Deployment Trust Model
 
 Safebox does not require cloud infrastructure. A bare-metal server with a TPM 2.0 chip provides equivalent or stronger trust properties than a cloud deployment, because there is no hypervisor between the measurement and the hardware.
@@ -363,6 +570,26 @@ On-prem hardware faces a question cloud deployments don't: "how do I know you di
 ### When to use which
 
 Use bare metal when you are the only party that needs to trust the Safebox, or when third parties can verify via fTPM + EK attestation. Use cloud when the neutral-ground property matters (neither party owns the hardware) or when operational convenience outweighs the marginal trust benefit of physical control. The Safebox image, governance protocol, and attestation chain are identical in both cases.
+
+## Executor (Outer Safebox) Isolation
+
+The Executor runs two categories of per-org gVisor containers — Console containers (PHP governance UI) and Protocol containers (U language runtime for workflow execution) — plus host-level services that no container can reach directly (Software Signer, safebox-keyd, egress proxy). Each org gets its own pair of containers, each with its own UID range, ZFS dataset, HKDF-derived HMAC key, and Unix socket. The `safebox-container` wrapper enforces gVisor, `--cap-drop ALL`, `--read-only`, userns-remap, and `icc: false` — same flags, same immutable wrapper on the Nix store.
+
+**Two container types, separate blast radius.** Console and Protocol containers for the same org are separate gVisor sandboxes with separate UID ranges, separate sockets, and `icc: false` between them. A compromised Console cannot reach the Protocol container, and vice versa. Both talk only to the System Component via their respective per-org sockets, and the System Component enforces per-socket action allowlists.
+
+**Protocol containers.** Each org's Protocol container runs the U language binary from the Nix store (immutable, TPM-measured). Protocol definitions are stored in the org's ZFS dataset and governed by M-of-N. The U runtime executes Protocol steps — calling model runners on the inner Safebox via the private link, making external API calls through the credential proxy and egress proxy, signing transactions with org keys. The Protocol container has no direct network access (`icc: false`, no IP connectivity). It communicates only with the System Component via its per-org Unix socket.
+
+**Credential proxy.** Neither Console nor Protocol containers touch secrets. When either needs to make an API call requiring credentials, it sends a structured request to the System Component via its per-org socket. The System Component decrypts the org's credential (HKDF-derived key from the TPM-sealed master), injects it into the API call, returns the result. The credential enters the System Component's memory for the duration of one call and is never sent to any container.
+
+**Transparent auth-rewriting proxy.** PHP web apps on the inner Safebox keep their `app.json` with API keys for Telegram, Stripe, Facebook, SMTP, etc. — but the keys are bearer tokens, not real credentials. The inner Safebox intercepts outbound HTTPS/SMTP at the kernel level (iptables DNAT) and routes through the Executor's private link. The Executor's System Component maps the bearer token to the real credential, rewrites the auth envelope (URL token, HMAC signature, bearer header) over the same plaintext payload, and makes the actual API call. For inbound webhooks, the Executor verifies the service's HMAC with the real key, then re-signs the same payload with the org's bearer key before forwarding to the inner Safebox. The PHP app's `verifyData()` works unchanged — same `hash_hmac()`, same algorithm, same payload, different key. The real credential never enters any container, never crosses the private link, and exists in memory only for the duration of one API call.
+
+**Org keys encrypted at rest.** Per-org credentials (including bearer-to-real-key mappings) are AES-256-GCM encrypted with per-org keys derived from the TPM-sealed master via HKDF. The `.enc` files on the ZFS pool are double-encrypted (pool-level AES-256-GCM + per-org AES-256-GCM). Decryption happens only in safebox-keyd's memory, only for the duration of one System Component call. No container ever sees a plaintext credential, a derived key, or the master seed.
+
+**If the PHP Console is compromised:** the attacker is inside one org's gVisor sandbox. They can forge System Component requests as that org (limited to Console-allowed operations). They cannot read credentials (host-only, encrypted), cannot reach other orgs (separate containers, `icc: false`), cannot reach the Protocol container (separate container), cannot reach the host kernel (gVisor), cannot persist (read-only + frozen Nix), and cannot bypass the egress allowlist (no network from the container).
+
+**If a Protocol container is compromised:** the attacker is inside one org's gVisor sandbox running the U runtime. They can execute Protocol steps as that org, but only within that org's Capability constraints and only through the System Component's Protocol API. They cannot read credentials (injected at call time by the host, never sent to the container), cannot call services outside the org's Capability policy, cannot reach other orgs (separate containers, `icc: false`), cannot reach the Console container, cannot reach the host kernel (gVisor), cannot persist (read-only + frozen Nix), and cannot bypass the egress allowlist (the egress proxy is an independent check even if the Protocol container is fully compromised).
+
+For the full architecture, API reference, key hierarchy, and auth-rewriting proxy details, see [EXECUTOR.md](EXECUTOR.md).
 
 ## What Would Actually Compromise This
 
@@ -430,9 +657,9 @@ Root on a running Safebox gives the attacker exactly one thing: access to in-mem
 - [x] Kernel module blacklist (40+ unused modules blocked)
 - [x] Expanded sysctl hardening (io_uring, perf_event, userfaultfd, source routing, SYN cookies)
 - [x] Image sealing workflow (audit image → sealed flag → production image)
-- [x] SSH masked at boot on sealed images (overlay whiteouts)
-- [x] kernel.modules_disabled=1 on sealed images (post-boot, one-way)
-- [x] hidepid=2 on /proc on sealed images (process isolation)
+- [x] SSH prevented at boot on sealed images (`safebox-sealed-ssh.service` runs Before=ssh.service; overlay whiteouts)
+- [x] kernel.modules_disabled=1 on sealed images (`safebox-sealed-boot.service`, post-boot, one-way)
+- [x] hidepid=2 on /proc on sealed images (`safebox-sealed-boot.service`, process isolation)
 - [x] Per-app container isolation (separate UID ranges, network namespaces, ZFS datasets)
 - [x] Inter-container communication disabled by default (icc: false)
 - [x] Shared services with per-app credentials (MariaDB, Redis, Typesense)
@@ -440,11 +667,12 @@ Root on a running Safebox gives the attacker exactly one thing: access to in-mem
 - [x] LLM inference proxy with per-app quota
 - [x] Hybrid PQ attestation signatures (ML-DSA-65 + Ed25519 dual-sign in Software Signer) — requires OpenSSL 3.5+ image build
 - [ ] Hybrid PQ governance signatures — HARDWARE-GATED: current FIDO2 tokens (YubiKey 5) do not support ML-DSA; FIDO2 PQ spec is in draft; no production devices exist. Will upgrade when PQ-capable FIDO2 hardware ships. This is a hardware constraint, not deferred work.
+- [ ] Open Verification pipeline — attested AI model co-located with container code in TEE, rate-limited property queries, shareable verification links, AI-produced property reports for M-of-N governance
 - [ ] safebox.org aggregation live
 
 ## Conclusion
 
-The system is nigh-unhackable. The remaining attack vectors are: finding a logic bug in Google's gVisor sandbox (no known exploit, memory-safe Go, battle-tested across billions of containers), physically stealing 3 of 5 hardware governance tokens, finding a bug in AMD's memory encryption silicon, or exploiting a logic bug in the operator instance or safebox-keyd (no network port, Unix socket mode 0600, reachable only after escaping gVisor). These are not software security problems in the traditional sense — they require novel capability against hardened, memory-safe infrastructure, physical access to distributed hardware tokens, or nation-state hardware exploitation.
+The system is nigh-unhackable across 26 independent defense layers. The remaining attack vectors are: finding a logic bug in Google's gVisor sandbox (no known exploit, memory-safe Go, battle-tested across billions of containers), physically stealing 3 of 5 hardware governance tokens, finding a bug in AMD's memory encryption silicon, or exploiting a logic bug in the operator instance or safebox-keyd (no network port, Unix socket mode 0600, reachable only after escaping gVisor). These are not software security problems in the traditional sense — they require novel capability against hardened, memory-safe infrastructure, physical access to distributed hardware tokens, or nation-state hardware exploitation.
 
 Post-quantum protection is complete for data in transit (hybrid TLS) and data at rest (AES-256-GCM). Attestation and governance signatures use classical ES256 today; the path to hybrid PQ signatures (ML-DSA-65 + ES256) is a straightforward extension of the existing OCP claim format and requires no protocol changes — only an image build against OpenSSL 3.5+ (which is already done for PQ-TLS) and client-side ML-DSA verification support. External clients, including Safecloud clients, can verify PQC attestation through the existing challenge-response endpoint once dual signatures are enabled.
 

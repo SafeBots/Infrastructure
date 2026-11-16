@@ -129,3 +129,23 @@ The Qbix webserver (https://github.com/Qbix/webserver) replaces php-fpm as the P
 nginx stays as a thin TLS terminator — its only job is TLS + proxy_pass to the Qbix webserver on localhost. The fastcgi_pass, php-fpm pool, socket wiring, and the entire php-fpm systemd sandbox are removed (the identical hardening is ported to the qbix-webserver.nix module).
 
 Pinned to github.com/Qbix/webserver, placeholder hash until v1.0.0 tag. The U webserver (github.com/ULanguageOrg/webserver) is the future replacement once PHP→U transpilation is production-ready.
+
+## 14. Protocols on Executor + Auth-Rewriting Proxy (ARCHITECTURE — `docs/EXECUTOR.md`, `configuration.nix`, multiple .md)
+
+Protocols — step-by-step workflows that call model runners, HTTPS endpoints, SMTP, Web3 signers — now run on the Executor, not the inner Safebox. The inner Safebox is pure compute (web apps + model inference, zero egress). The Executor is governed actions (Protocol orchestration, credential injection, egress). Model runners stay where the GPUs are (inner Safebox); Protocol orchestration lives where credentials and egress are (Executor).
+
+**What changed:**
+
+- `docs/EXECUTOR.md` — rewritten. Executor now has five roles: Protocol execution (per-org U runtime containers), credential proxy, egress gateway, governance UI, key custody. New sections: Protocol execution flow, transparent auth-rewriting proxy, bearer-key migration from `app.json`, webhook re-signing, three deployment tiers (Safebox/Qbix/any PHP app). New API endpoints: `/protocols/execute`, `/protocols/register`, `/protocols/list`, `/protocols/status`, `/credentials/register-bearer`, `/webhooks/verify`.
+- `common/console/configuration.nix` — added U runtime to package set, Protocol socket directory, two-container-per-org documentation (Console + Protocol), updated System Component description.
+- `docs/SECURITY-HARDENING.md` — expanded Executor Isolation section to cover Protocol containers, auth-rewriting proxy, "what if Protocol container is compromised" analysis.
+- `docs/PLAN-EXECUTOR-ISOLATION.md` — updated architecture diagrams and implementation tasks for two container types per org, Protocol containers, auth-rewriting proxy.
+- `README.md` — two-box diagram updated (outer = "Executor" with Protocol Exec + Console, inner = "pure compute"), description text updated for Protocol execution and auth-rewriting proxy.
+- `docs/PLAN-PROTOCOLS-ON-EXECUTOR.md` — new: full architectural plan including the auth-rewriting proxy model.
+- `docs/CREDENTIAL-SOURCE.md` — updated to note Executor as primary consumer.
+
+**The auth-rewriting proxy insight:** API payloads are always plaintext; secrets are used only for auth (HMAC, bearer tokens, signatures). The Executor transparently rewrites the auth envelope on the same payload. Outbound: inner Safebox sends request with bearer token → Executor swaps to real key, recomputes HMAC → sends to API. Inbound webhook: API sends payload + real HMAC → Executor verifies, re-signs with bearer key → forwards to inner Safebox. The PHP app's `verifyData()` works unchanged — same algorithm, same payload, different key (the bearer key it already has in `app.json`).
+
+**Three tiers:** (1) Inside a Safebox — iptables DNAT, zero code changes. (2) Qbix apps anywhere — config override in `local/app.json`. (3) Any PHP app — composer package with Guzzle middleware. All three keep the same `app.json` format.
+
+**Safenet changes:** Claims.js capabilities vocabulary extended (`protocol:chat`, `model:llm`, `executor`). SafenetNode.js and Discovery.js gained Protocol routing endpoints. Safenet advertises which Executors can run which Protocols and routes requests to them.

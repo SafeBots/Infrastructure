@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * safecloud-provision-volume — Write Safecloud chunks to a block volume.
+ *
+ * This is the BUILD-TIME tool that populates a volume with encrypted chunks
+ * so it can be snapshotted and attached to Safeboxes at launch. It runs on
+ * the build host (or any trusted provisioning machine), NOT on a production
+ * Safebox.
+ *
+ * Usage:
+ *   safecloud-provision-volume --mount /mnt/safecloud-vol \
+ *       --source /srv/models/llama-3-70b/ \
+ *       --key <hex-key-or-path> \
+ *       [--label "llama-3-70b-weights"] \
+ *       [--chunk-size 4194304]
+ *
+ * What it does:
+ *   1. Reads all files under --source
+ *   2. Splits each file into chunks (default 4MB)
+ *   3. Encrypts each chunk with AES-256-GCM using the provided key
+ *   4. Writes encrypted chunks to --mount in the standard shard layout:
+ *      {mount}/{cid[0..1]}/{cid}.bin
+ *   5. Writes a manifest (.safecloud-volume) listing all CIDs, source paths,
+ *      and the root CID that M-of-N governance signs
+ *
+ * The key should be derived from the Safecloud HKDF tree for the bundle
+ * being provisioned. The same key will be issued (via Safenet key grants)
+ * to attested Safeboxes that need to decrypt the chunks.
+ *
+ * After provisioning, snapshot the volume:
+ *   aws ec2 create-snapshot --volume-id vol-xxx --description "safecloud: llama-3-70b"
+ *   gcloud compute disks snapshot safebox-models-disk --snapshot-names=llama-3-70b
+ */
+
+var fs     = require('fs');
+var path   = require('path');
+var crypto = require('crypto');
+
+// ── Args ─────────────────────────────────────────────────────────────────────
+
+var args = {};
+var argv = process.argv.slice(2);
+for (var i = 0; i < argv.length; i++) {
+    if (argv[i] === '--mount' && argv[i + 1])    { args.mount     = argv[++i]; }
+    if (argv[i] === '--source' && argv[i + 1])    { args.source    = argv[++i]; }
+    if (argv[i] === '--key' && argv[i + 1])       { args.key       = argv[++i]; }
+    if (argv[i] === '--label' && argv[i + 1])     { args.label     = argv[++i]; }
+    if (argv[i] === '--chunk-size' && argv[i + 1]) { args.chunkSize = parseInt(argv[++i], 10); }
+    if (argv[i] === '--help' || argv[i] === '-h') {
+        process.stdout.write(
+            'Usage: safecloud-provision-volume --mount <path> --source <dir> --key <hex|file>\n' +
+            '  --mount       Mount point of the target volume\n' +
+            '  --source      Directory of files to encrypt and store\n' +
+            '  --key         AES-256 key (64 hex chars or path to 32-byte file)\n' +
+            '  --label       Human-readable label (default: directory name)\n' +
+            '  --chunk-size  Bytes per chunk (default: 4194304 = 4MB)\n'
+        );
+        process.exit(0);
+    }
+}
+
+if (!args.mount || !args.source || !args.key) {
+    process.stderr.write('Error: --mount, --source, and --key are required. Use --help.\n');
+    process.exit(1);
+}
+
+var CHUNK_SIZE = args.chunkSize || 4 * 1024 * 1024; // 4MB default
+var LABEL      = args.label || path.basename(args.source);
+
+// ── Key ──────────────────────────────────────────────────────────────────────
+
+function loadKey(keyArg) {
+    if (fs.existsSync(keyArg)) {
+        var buf = fs.readFileSync(keyArg);
+        if (buf.length === 64) return Buffer.from(buf.toString().trim(), 'hex');
+        if (buf.length === 32) return buf;
+        throw new Error('Key file must be 32 bytes or 64 hex chars');
+    }
+    if (keyArg.length === 64) return Buffer.from(keyArg, 'hex');
+    throw new Error('Key must be 64 hex chars or a path to a 32-byte file');
+}
+
+var KEY = loadKey(args.key);
+
+// ── Crypto ───────────────────────────────────────────────────────────────────
+
+function encrypt(plaintext) {
+    var iv     = crypto.randomBytes(12);
+    var cipher = crypto.createCipheriv('aes-256-gcm', KEY, iv);
+    var enc    = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    var tag    = cipher.getAuthTag();
+    return Buffer.concat([iv, tag, enc]); // 12 + 16 + ciphertext
+}
+
+function cid(data) {
+    return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+// ── File walker ──────────────────────────────────────────────────────────────
+
+function walkSync(dir, prefix) {
+    prefix = prefix || '';
+    var results = [];
+    var entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (var j = 0; j < entries.length; j++) {
+        var e    = entries[j];
+        var rel  = prefix ? prefix + '/' + e.name : e.name;
+        var full = path.join(dir, e.name);
+        if (e.isDirectory()) {
+            results = results.concat(walkSync(full, rel));
+        } else if (e.isFile()) {
+            results.push({ rel: rel, abs: full, size: fs.statSync(full).size });
+        }
+    }
+    return results;
+}
+
+// ── Main ─────────────────────────────────────────────────────────────────────
+
+function main() {
+    var mount  = path.resolve(args.mount);
+    var source = path.resolve(args.source);
+
+    if (!fs.existsSync(mount))  { fs.mkdirSync(mount, { recursive: true }); }
+    if (!fs.existsSync(source)) {
+        process.stderr.write('Error: source directory does not exist: ' + source + '\n');
+        process.exit(1);
+    }
+
+    var files = walkSync(source);
+    process.stderr.write('safecloud-provision-volume: ' + files.length + ' files, label "' + LABEL + '"\n');
+
+    var manifest = {
+        version:     1,
+        label:       LABEL,
+        createdAt:   new Date().toISOString(),
+        chunkSize:   CHUNK_SIZE,
+        files:       [],
+        totalChunks: 0,
+        totalBytes:  0,
+        rootCid:     null
+    };
+
+    var allCids = [];
+
+    for (var fi = 0; fi < files.length; fi++) {
+        var file     = files[fi];
+        var fd       = fs.openSync(file.abs, 'r');
+        var buf      = Buffer.alloc(CHUNK_SIZE);
+        var offset   = 0;
+        var chunkIdx = 0;
+        var fileCids = [];
+
+        while (offset < file.size) {
+            var toRead = Math.min(CHUNK_SIZE, file.size - offset);
+            var nread  = fs.readSync(fd, buf, 0, toRead, offset);
+            var chunk  = buf.slice(0, nread);
+
+            var encrypted  = encrypt(chunk);
+            var chunkCid   = cid(encrypted);
+            var shardDir   = path.join(mount, chunkCid.slice(0, 2));
+            var chunkPath  = path.join(shardDir, chunkCid + '.bin');
+
+            if (!fs.existsSync(shardDir)) {
+                fs.mkdirSync(shardDir, { recursive: true });
+            }
+            fs.writeFileSync(chunkPath, encrypted);
+
+            fileCids.push(chunkCid);
+            allCids.push(chunkCid);
+            offset += nread;
+            chunkIdx++;
+        }
+        fs.closeSync(fd);
+
+        manifest.files.push({
+            path:       file.rel,
+            size:       file.size,
+            chunks:     fileCids.length,
+            cids:       fileCids
+        });
+
+        manifest.totalChunks += fileCids.length;
+        manifest.totalBytes  += file.size;
+
+        if ((fi + 1) % 10 === 0 || fi === files.length - 1) {
+            process.stderr.write('  ' + (fi + 1) + '/' + files.length +
+                ' files (' + manifest.totalChunks + ' chunks)\n');
+        }
+    }
+
+    // Root CID: hash of all chunk CIDs concatenated.
+    // This is what M-of-N governance signs.
+    var rootHash = crypto.createHash('sha256');
+    for (var ci = 0; ci < allCids.length; ci++) {
+        rootHash.update(allCids[ci]);
+    }
+    manifest.rootCid = rootHash.digest('hex');
+
+    // Write the manifest marker file
+    var manifestJson = JSON.stringify(manifest, null, 2) + '\n';
+    fs.writeFileSync(path.join(mount, '.safecloud-volume'), manifestJson);
+
+    process.stderr.write(
+        'safecloud-provision-volume: done\n' +
+        '  mount:       ' + mount + '\n' +
+        '  files:       ' + manifest.files.length + '\n' +
+        '  chunks:      ' + manifest.totalChunks + '\n' +
+        '  totalBytes:  ' + manifest.totalBytes + '\n' +
+        '  rootCid:     ' + manifest.rootCid + '\n' +
+        '\n' +
+        'Next: snapshot the volume, then sign the rootCid with M-of-N governance.\n'
+    );
+
+    // Print the root CID to stdout for scripting
+    process.stdout.write(manifest.rootCid + '\n');
+}
+
+main();

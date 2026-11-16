@@ -1,14 +1,20 @@
-# Safebox Console — NixOS configuration
+# Safebox Console (Executor) — NixOS configuration
 #
 # This is the Inductive Security base case P(0): a frozen, fully deterministic,
-# fully open-source image that runs exactly ONE Qbix app (the Safebox Console)
-# and nothing else. The image is built with Nix for full reproducibility:
-# anyone can build it from source and verify the hash matches the deployed image.
+# fully open-source image that runs per-organization Console apps in gVisor
+# containers and nothing else. The image is built with Nix for full
+# reproducibility: anyone can build it from source and verify the hash matches
+# the deployed image.
 #
-# The Console serves three roles:
-#   1. Governance gateway — M-of-N operations for the paired inner Safebox
-#   2. Egress proxy — domain-based allowlist for inner Safebox outbound traffic
-#   3. Key custodian — organization keys sealed to this box's TPM
+# The Executor serves five roles:
+#   1. Per-org governance UI — each org's Qbix Console in its own gVisor container
+#   2. Credential proxy — API calls on behalf of org containers, secrets never
+#      enter the container (encrypted at rest, decrypted only during the call)
+#   3. Egress proxy — domain-based allowlist for inner Safebox outbound traffic
+#   4. Key custodian — organization keys sealed to this box's TPM, derived per-org
+#      via HKDF, encrypted at rest with per-org derived keys
+#   5. Protocol execution — per-org U runtime containers for governed workflow
+#      steps (HTTPS, SMTP, Web3 signing, model inference routing)
 #
 # The Software Signer (the signing key sealed to this box's TPM, with the
 # signing logic baked into this image) is a REQUIRED co-signer in the M-of-N
@@ -22,6 +28,8 @@
 # a new Console image is built, the existing M-of-N quorum (including the
 # current Software Signer) blesses it, and the new image is deployed as a
 # replacement. The old Console continues running until the new one is verified.
+#
+# See docs/EXECUTOR.md for the full architecture and API reference.
 
 { config, pkgs, lib, ... }:
 
@@ -44,15 +52,15 @@
     options = [ "ro" ];
   };
 
-  # Data partition: encrypted ZFS pool for mutable state (keys, audit log,
-  # allowlist state). Sealed to TPM, same pattern as the inner Safebox.
-  # The pool is created on first boot by the console-firstboot service.
+  # Data partition: encrypted ZFS pool for mutable state (per-org credentials,
+  # audit log, allowlist state, per-org Console data). Sealed to TPM, same
+  # pattern as the inner Safebox. The pool is created on first boot by the
+  # console-firstboot service.
 
   boot.loader.grub = {
     enable = true;
     device = "nodev";
     efiSupport = true;
-    # GRUB password set at build time; no recovery entry
     extraConfig = ''
       set superusers="safebox"
     '';
@@ -60,7 +68,6 @@
 
   boot.loader.efi.canTouchEfiVariables = false;
 
-  # Minimal kernel: no modules we don't need
   boot.kernelParams = [
     "lockdown=integrity"
     "kernel.sysrq=0"
@@ -74,19 +81,47 @@
     firewall = {
       enable = true;
       allowedTCPPorts = [
-        443   # HTTPS — Console web UI and egress proxy API
+        443   # HTTPS — Console web UI (per-org, routed by nginx)
         8443  # dnsclient challenge endpoint
         9443  # Inner Safebox private link (egress proxy + governance API)
       ];
-      # No SSH, no HTTP by default
     };
-    # No IPv6 unless explicitly needed
     enableIPv6 = false;
+  };
+
+  # ── Docker + gVisor (per-org container isolation) ──────────────────────
+  #
+  # Same isolation model as the inner Safebox: gVisor is the only runtime,
+  # userns-remap is on, inter-container communication is off. Each org gets
+  # its own container launched by the safebox-container wrapper on the Nix
+  # store (immutable, measured by TPM).
+
+  virtualisation.docker = {
+    enable = true;
+    extraOptions = "--default-runtime=runsc --iptables=false";
+    daemon.settings = {
+      "default-runtime" = "runsc";
+      "runtimes" = {
+        "runsc" = {
+          "path" = "${pkgs.gvisor}/bin/runsc";
+          "runtimeArgs" = [
+            "--platform=systrap"
+            "--network=sandbox"
+            "--file-access=shared"
+            "--overlay2=root:memory"
+          ];
+        };
+      };
+      "userns-remap" = "default";
+      "icc" = false;
+      "live-restore" = true;
+      "log-driver" = "journald";
+    };
   };
 
   # ── Services ───────────────────────────────────────────────────────────
 
-  # Nginx: TLS termination for the Console app and the egress proxy
+  # Nginx: TLS termination, per-org routing, egress proxy endpoint
   services.nginx = {
     enable = true;
     recommendedTlsSettings = true;
@@ -95,15 +130,18 @@
     recommendedProxySettings = true;
 
     virtualHosts = {
-      # Console web UI — governance interface
+      # Per-org Console routing. Each org's container exposes a Unix socket;
+      # nginx routes by hostname or path prefix. The System Component's
+      # /orgs/create endpoint registers new upstreams dynamically via a
+      # config fragment in /var/lib/safebox/nginx/console-orgs.conf that
+      # nginx includes and reloads on SIGHUP.
       "console" = {
         forceSSL = true;
-        # Self-signed initially; real cert via ACME or manual provisioning
         sslCertificate = "/var/lib/safebox/tls/console.crt";
         sslCertificateKey = "/var/lib/safebox/tls/console.key";
-        locations."/" = {
-          proxyPass = "http://unix:/run/safebox/console-app.sock";
-        };
+        extraConfig = ''
+          include /var/lib/safebox/nginx/console-orgs.conf;
+        '';
       };
 
       # Egress proxy — inner Safebox sends outbound requests here
@@ -118,47 +156,41 @@
     };
   };
 
-  # PHP-FPM for the one Qbix app (Safebox Console)
-  services.phpfpm.pools.console = {
-    user = "safebox-console";
-    group = "safebox-console";
-    settings = {
-      "listen" = "/run/safebox/console-app.sock";
-      "listen.owner" = "nginx";
-      "listen.group" = "nginx";
-      "pm" = "dynamic";
-      "pm.max_children" = 8;
-      "pm.start_servers" = 2;
-      "pm.min_spare_servers" = 1;
-      "pm.max_spare_servers" = 4;
-      "php_admin_value[expose_php]" = "Off";
-      "php_admin_value[disable_functions]" = "exec,passthru,shell_exec,system,proc_open,popen,parse_ini_file,show_source";
-    };
-  };
-
   # ── Users ──────────────────────────────────────────────────────────────
 
-  users.users.safebox-console = {
+  # safebox-infra (uid 990): System Component and Egress Proxy runtime user
+  users.users.safebox-infra = {
     isSystemUser = true;
-    group = "safebox-console";
-    home = "/var/lib/safebox/console";
+    group = "safebox-infra";
+    home = "/var/lib/safebox";
     shell = pkgs.shadow + "/bin/nologin";
-    uid = 991;
+    uid = 990;
   };
+  users.groups.safebox-infra.gid = 990;
 
-  users.groups.safebox-console = {
-    gid = 991;
+  # safebox-signer (uid 989): Software Signer — no network, signing only
+  users.users.safebox-signer = {
+    isSystemUser = true;
+    group = "safebox-signer";
+    shell = pkgs.shadow + "/bin/nologin";
+    uid = 989;
   };
+  users.groups.safebox-signer.gid = 989;
+
+  # dockremap: Docker userns-remap target (same as inner Safebox)
+  users.users.dockremap = {
+    isSystemUser = true;
+    group = "dockremap";
+    subUidRanges = [{ startUid = 100000; count = 65536; }];
+    subGidRanges = [{ startGid = 100000; count = 65536; }];
+  };
+  users.groups.dockremap = {};
 
   # ── Security hardening ────────────────────────────────────────────────
 
-  # No SSH
   services.openssh.enable = false;
-
-  # No unnecessary services
   services.avahi.enable = false;
 
-  # Hardened sysctls matching the inner Safebox
   boot.kernel.sysctl = {
     "kernel.kptr_restrict" = 2;
     "kernel.dmesg_restrict" = 1;
@@ -170,42 +202,35 @@
     "net.ipv4.conf.all.send_redirects" = 0;
     "net.ipv4.conf.default.send_redirects" = 0;
     "net.ipv4.icmp_ignore_bogus_error_responses" = 1;
+    "kernel.io_uring_disabled" = 2;
+    "vm.unprivileged_userfaultfd" = 0;
+    "kernel.perf_event_paranoid" = 3;
   };
 
-  # Minimal package set — nothing that isn't needed
+  # Minimal package set
   environment.systemPackages = with pkgs; [
-    # Runtime
     nodejs_20
     php83
     nginx
-
-    # TPM tools for Software Signer
     tpm2-tools
     tpm2-tss
-
-    # Nftables for egress allowlist enforcement
     nftables
-
-    # Diagnostics (no shell access, but useful in the journal)
+    gvisor       # runsc — gVisor sandbox runtime
+    # u-runtime — U language binary for Protocol execution in per-org
+    # containers. Protocols define governed workflow steps (HTTPS calls,
+    # SMTP, Web3 signing, model inference routing). The U binary is on the
+    # Nix store (immutable, measured by TPM) and bind-mounted read-only
+    # into each org's Protocol container.
+    # u-runtime  # TODO: uncomment when the U runtime Nix derivation is available
     coreutils
     iproute2
     curl
+    jq
   ];
 
-  # No documentation, no man pages, no info
   documentation.enable = false;
 
   # ── Software Signer service ───────────────────────────────────────────
-
-  # The Software Signer is a Node.js service that:
-  #   1. Holds a signing key sealed to this box's TPM
-  #   2. Listens on a Unix socket for co-signing requests
-  #   3. Validates each request against structural invariants
-  #   4. Co-signs only if invariants are satisfied
-  #
-  # It is installed from common/console/software-signer/ and runs as its
-  # own user with no network access (IPAddressDeny=any) — it communicates
-  # only through its Unix socket.
 
   systemd.services.safebox-software-signer = {
     description = "Safebox Software Signer (Inductive Security invariant enforcer)";
@@ -220,12 +245,9 @@
       Restart = "always";
       RestartSec = 5;
 
-      # The Software Signer has NO network access. It talks only through
-      # its Unix socket. This is belt-and-suspenders: even if the signer
-      # code has a bug, it cannot exfiltrate the signing key over the network.
+      # NO network access. Talks only through its Unix socket.
       IPAddressDeny = "any";
 
-      # Read-only filesystem except for the socket and the TPM device
       ProtectSystem = "strict";
       ProtectHome = true;
       PrivateTmp = true;
@@ -237,23 +259,83 @@
     };
   };
 
-  users.users.safebox-signer = {
-    isSystemUser = true;
-    group = "safebox-signer";
-    shell = pkgs.shadow + "/bin/nologin";
-    uid = 989;
+  # ── safebox-keyd (per-org key derivation) ─────────────────────────────
+  #
+  # Reads the TPM-unsealed master seed from tmpfs, derives per-org keys
+  # via HKDF on demand, encrypts/decrypts per-org credentials. Listens
+  # on a Unix socket (mode 0600, safebox-infra only). Same code as the
+  # inner Safebox's keyd, configured for Console org derivation.
+
+  systemd.services.safebox-keyd = {
+    description = "Safebox per-org key derivation from TPM master";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "local-fs.target" ];
+
+    serviceConfig = {
+      Type = "simple";
+      User = "root";  # needs to read TPM-unsealed seed from /run/safebox/hmac-seed
+      ExecStart = "${pkgs.nodejs_20}/bin/node /opt/safebox/keyd/safebox-keyd.js";
+      Restart = "always";
+      RestartSec = 5;
+
+      # keyd has NO network access — derivation is purely local
+      IPAddressDeny = "any";
+
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+
+      RuntimeDirectory = "safebox";
+    };
+
+    environment = {
+      SAFEBOX_KEYD_MODE = "console";  # derive per-org keys, not per-tenant
+      SAFEBOX_KEYD_SOCKET = "/run/safebox/keyd.sock";
+    };
   };
 
-  users.groups.safebox-signer = {
-    gid = 989;
+  # ── System Component (Console mode) ───────────────────────────────────
+  #
+  # Same code as the inner Safebox's System Component, configured for
+  # Console operations: governance, credential proxy, Protocol dispatch,
+  # auth-rewriting proxy, and org management. Listens on per-org Unix
+  # sockets (one Console socket + one Protocol socket per org) plus one
+  # operator control socket.
+
+  systemd.services.safebox-system = {
+    description = "Safebox Console System Component (governance + credential proxy + Protocol dispatch)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "safebox-keyd.service" "safebox-software-signer.service" "docker.service" ];
+
+    serviceConfig = {
+      Type = "simple";
+      User = "safebox-infra";
+      Group = "safebox-infra";
+      ExecStart = "${pkgs.nodejs_20}/bin/node /opt/safebox/system/server.js";
+      Restart = "always";
+      RestartSec = 5;
+
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      SystemCallFilter = "@system-service";
+
+      RuntimeDirectory = "safebox/console safebox/protocols";
+      StateDirectory = "safebox";
+    };
+
+    environment = {
+      SAFEBOX_MODE = "console";
+      SAFEBOX_CONSOLE_SOCKET_DIR = "/run/safebox/console";
+      SAFEBOX_PROTOCOL_SOCKET_DIR = "/run/safebox/protocols";
+      SAFEBOX_CONTROL_SOCKET = "/run/safebox/control.sock";
+      SAFEBOX_KEYD_SOCKET = "/run/safebox/keyd.sock";
+      SAFEBOX_SIGNER_SOCKET = "/run/safebox-signer/signer.sock";
+    };
   };
 
   # ── Egress proxy service ──────────────────────────────────────────────
-
-  # The egress proxy accepts requests from the inner Safebox on port 9443,
-  # checks each destination against the governed allowlist, and forwards
-  # allowed requests. It runs as safebox-infra (uid 990) and listens on
-  # a Unix socket that nginx proxies to.
 
   systemd.services.safebox-egress-proxy = {
     description = "Safebox egress proxy (governed allowlist)";
@@ -278,4 +360,33 @@
       StateDirectory = "safebox/egress";
     };
   };
+
+  # ── Per-org container types ───────────────────────────────────────────
+  #
+  # Each org gets two gVisor containers, both launched by the
+  # safebox-container wrapper (same flags, same isolation):
+  #
+  #   Console container:  PHP-FPM running the Qbix Console governance UI.
+  #                       Socket: /run/safebox/console/<orgId>.sock
+  #
+  #   Protocol container: U language runtime executing Protocol workflow
+  #                       steps. Socket: /run/safebox/protocols/<orgId>.sock
+  #
+  # Separate containers, separate UID ranges, separate ZFS datasets,
+  # separate HMAC keys. A compromised Console cannot reach the Protocol
+  # runtime and vice versa.
+
+  # ── Per-org container lifecycle ────────────────────────────────────────
+  #
+  # Org containers are NOT declared statically in this NixOS config. They
+  # are created and destroyed dynamically by the System Component via
+  # POST /orgs/create and DELETE /orgs/remove, using the same
+  # safebox-container wrapper as the inner Safebox. The wrapper is on the
+  # Nix store (immutable, measured).
+  #
+  # On boot, the System Component reads /var/lib/safebox/console/orgs.json
+  # (persisted on the encrypted ZFS pool) and starts TWO containers per
+  # registered org: a Console container (PHP-FPM) and a Protocol container
+  # (U runtime). This is the same pattern as safebox-users.service on the
+  # inner Safebox recreating per-tenant users from managed-containers.json.
 }

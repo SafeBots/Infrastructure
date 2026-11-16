@@ -9,8 +9,10 @@
 # Two modes (matches the two-AMI workflow):
 #   --audit     Audit AMI: SSH and safebox-audit user MUST be present,
 #               sealed flag must NOT exist. Used before the first capture.
-#   (default)   Production AMI: SSH must be gone, safebox-audit removed,
-#               sealed flag present. Used after safebox-seal-image.sh.
+#   (default)   Production AMI: same root filesystem as audit (SSH and
+#               safebox-audit still on the verity root), plus the sealed
+#               flag. safebox-sealed-ssh.service masks SSH at boot before
+#               it can start. Used after safebox-seal-image.sh.
 #
 # Uses only what a build host has: bash, find, awk, stat, sha256sum, and
 # python3 for JSON assembly when present (a printf fallback otherwise).
@@ -84,10 +86,9 @@ unattended-upgrades ubuntu-advantage-tools ubuntu-pro-client motd-news-config
 initramfs-tools initramfs-tools-core ksplice uptrack
 dnf-automatic fail2ban cockpit cockpit-ws telnetd telnet-server rsh-server vsftpd
 tftpd-hpa tftp-server xinetd'
-if [[ -z $AUDIT_MODE ]]; then
-    # Production mode: SSH is forbidden.
-    FORBIDDEN_PKGS="$SSH_PKGS $FORBIDDEN_PKGS"
-fi
+# In the one-file seal design, SSH packages stay on the dm-verity root in
+# both audit and production images. safebox-sealed-ssh.service masks SSH
+# at boot before it can start, so the packages are harmless on disk.
 for p in $FORBIDDEN_PKGS; do
     pkg_installed "$p" && fail "forbidden package installed: $p"
 done
@@ -95,23 +96,19 @@ done
 family=$(awk -F'\t' '$1 ~ /^linux-cloud-tools-/ || $1 ~ /^cockpit/ { print $1 }' "$PKG_LIST" | tr '\n' ' ')
 [[ -z $family ]] || fail "forbidden package installed: $family"
 
-if [[ -n $AUDIT_MODE ]]; then
-    # Audit mode: SSH must be present, hardened, and the safebox-audit user
-    # must exist with a real shell.
-    [[ -x $R/usr/sbin/sshd ]] || fail "/usr/sbin/sshd missing (required for audit AMI)"
-    [[ -f $R/etc/ssh/sshd_config.d/safebox-audit.conf ]] || fail "safebox-audit.conf SSH hardening config missing"
-    grep -q '^PermitRootLogin no$' "$R/etc/ssh/sshd_config.d/safebox-audit.conf" \
-        || fail "SSH PermitRootLogin is not 'no'"
-    grep -q '^PasswordAuthentication no$' "$R/etc/ssh/sshd_config.d/safebox-audit.conf" \
-        || fail "SSH PasswordAuthentication is not 'no'"
-    grep -q '^AllowUsers safebox-audit$' "$R/etc/ssh/sshd_config.d/safebox-audit.conf" \
-        || fail "SSH AllowUsers does not restrict to safebox-audit"
-    # No baked-in host keys (regenerated on first boot).
-    compgen -G "$R/etc/ssh/ssh_host_*" >/dev/null && fail "SSH host keys baked into audit AMI (must regenerate on boot)"
-else
-    # Production mode: no SSH at all.
-    [[ ! -e $R/usr/sbin/sshd ]] || fail "/usr/sbin/sshd present"
-fi
+# Both audit and production images carry SSH on the dm-verity root. In audit
+# mode SSH is active for inspection; in production mode safebox-sealed-ssh.service
+# masks it at boot before it can start. Either way, the on-disk state is identical.
+[[ -x $R/usr/sbin/sshd ]] || fail "/usr/sbin/sshd missing"
+[[ -f $R/etc/ssh/sshd_config.d/safebox-audit.conf ]] || fail "safebox-audit.conf SSH hardening config missing"
+grep -q '^PermitRootLogin no$' "$R/etc/ssh/sshd_config.d/safebox-audit.conf" \
+    || fail "SSH PermitRootLogin is not 'no'"
+grep -q '^PasswordAuthentication no$' "$R/etc/ssh/sshd_config.d/safebox-audit.conf" \
+    || fail "SSH PasswordAuthentication is not 'no'"
+grep -q '^AllowUsers safebox-audit$' "$R/etc/ssh/sshd_config.d/safebox-audit.conf" \
+    || fail "SSH AllowUsers does not restrict to safebox-audit"
+# No baked-in host keys (regenerated on first boot).
+compgen -G "$R/etc/ssh/ssh_host_*" >/dev/null && fail "SSH host keys baked into image (must regenerate on boot)"
 [[ ! -e $R/usr/sbin/update-initramfs ]] || fail "/usr/sbin/update-initramfs present (initramfs-tools)"
 [[ ! -e $R/etc/cloud ]] || fail "/etc/cloud present"
 [[ ! -e $R/var/lib/cloud ]] || fail "/var/lib/cloud present"
@@ -185,8 +182,10 @@ while IFS=: read -r name hash _; do
 done <"$R/etc/shadow"
 
 while IFS=: read -r name _ _ _ _ _ shell; do
-    if [[ -n $AUDIT_MODE && $name == safebox-audit ]]; then
-        # safebox-audit needs a real shell for SSH access.
+    if [[ $name == safebox-audit ]]; then
+        # safebox-audit has a real shell on the verity root (both audit and
+        # production images). In production, SSH is masked at boot so the
+        # shell is unreachable.
         case $shell in
             /bin/bash|/bin/sh) ;;
             *) fail "safebox-audit shell must be /bin/bash or /bin/sh, got: $shell" ;;
@@ -199,26 +198,18 @@ while IFS=: read -r name _ _ _ _ _ shell; do
     fi
 done <"$R/etc/passwd"
 
-if [[ -n $AUDIT_MODE ]]; then
-    # safebox-audit must exist with uid 1100 and a home directory.
-    grep -q '^safebox-audit:' "$R/etc/passwd" || fail "safebox-audit user missing (required for audit AMI)"
-    audit_uid=$(awk -F: '$1 == "safebox-audit" { print $3 }' "$R/etc/passwd")
-    [[ $audit_uid == 1100 ]] || fail "safebox-audit uid is $audit_uid, expected 1100"
-    [[ -d $R/home/safebox-audit ]] || fail "/home/safebox-audit missing"
-    [[ -d $R/home/safebox-audit/.ssh ]] || fail "/home/safebox-audit/.ssh missing"
-    [[ -f $R/home/safebox-audit/.ssh/authorized_keys ]] || fail "safebox-audit authorized_keys missing"
-    # /home should contain ONLY safebox-audit.
-    extra_home=$(find "$R/home" -mindepth 1 -maxdepth 1 ! -name safebox-audit 2>/dev/null | wc -l)
-    [[ $extra_home -eq 0 ]] || fail "/home has entries other than safebox-audit ($extra_home extra)"
-else
-    # Production mode: safebox-audit must NOT exist.
-    ! grep -q '^safebox-audit:' "$R/etc/passwd" 2>/dev/null || fail "safebox-audit user present in production image"
-    if [[ -d $R/home ]]; then
-        n=$(find "$R/home" -mindepth 1 | wc -l)
-        [[ $n -eq 0 ]] || fail "/home is not empty ($n entries)"
-    fi
-    compgen -G "$R/etc/ssh/ssh_host_*" >/dev/null && fail "SSH host keys present"
-fi
+# Both audit and production images carry the safebox-audit user on the verity
+# root. In production, safebox-sealed-ssh.service removes /home/safebox-audit
+# from the overlay and masks SSH, so the user cannot log in.
+grep -q '^safebox-audit:' "$R/etc/passwd" || fail "safebox-audit user missing"
+audit_uid=$(awk -F: '$1 == "safebox-audit" { print $3 }' "$R/etc/passwd")
+[[ $audit_uid == 1100 ]] || fail "safebox-audit uid is $audit_uid, expected 1100"
+[[ -d $R/home/safebox-audit ]] || fail "/home/safebox-audit missing"
+[[ -d $R/home/safebox-audit/.ssh ]] || fail "/home/safebox-audit/.ssh missing"
+[[ -f $R/home/safebox-audit/.ssh/authorized_keys ]] || fail "safebox-audit authorized_keys missing"
+# /home should contain ONLY safebox-audit.
+extra_home=$(find "$R/home" -mindepth 1 -maxdepth 1 ! -name safebox-audit 2>/dev/null | wc -l)
+[[ $extra_home -eq 0 ]] || fail "/home has entries other than safebox-audit ($extra_home extra)"
 [[ ! -e $R/root/.ssh ]] || fail "/root/.ssh present"
 [[ ! -e $R/root/.bash_history ]] || fail "/root/.bash_history present"
 
@@ -339,11 +330,9 @@ for w in safebox-test-run safebox-test-stop safebox-test-logs safebox-zfs safebo
 done
 
 log "checking masked units"
+# SSH units are NOT masked on disk in the one-file seal design; they are
+# masked at boot by safebox-sealed-ssh.service (Before=ssh.service).
 MASKED_UNITS='getty@.service serial-getty@.service console-getty.service debug-shell.service rescue.service emergency.service'
-if [[ -z $AUDIT_MODE ]]; then
-    # Production mode: SSH units must also be masked (seal script does this).
-    MASKED_UNITS="$MASKED_UNITS ssh.service ssh.socket sshd.service"
-fi
 for u in $MASKED_UNITS; do
     l="$R/etc/systemd/system/$u"
     [[ -L $l ]] || fail "unit not masked: $u"
@@ -386,10 +375,14 @@ done < <(find "$R" -xdev -type f -perm -4000 2>/dev/null | sort)
 [[ ! -u $R/usr/bin/su ]] || fail "/usr/bin/su is setuid"
 
 log "checking sealed state"
+# The seal script and both sealed-image services must be installed in every image.
+[[ -x $R/opt/safebox/bin/safebox-seal-image.sh ]] || fail "seal script missing"
+[[ -f $R/etc/systemd/system/safebox-sealed-ssh.service ]] || fail "safebox-sealed-ssh.service missing"
+[[ -L $R/etc/systemd/system/multi-user.target.wants/safebox-sealed-ssh.service ]] || fail "safebox-sealed-ssh.service not enabled"
+[[ -f $R/etc/systemd/system/safebox-sealed-boot.service ]] || fail "safebox-sealed-boot.service missing"
+[[ -L $R/etc/systemd/system/multi-user.target.wants/safebox-sealed-boot.service ]] || fail "safebox-sealed-boot.service not enabled"
 if [[ -n $AUDIT_MODE ]]; then
     [[ ! -f $R/etc/safebox/sealed ]] || fail "/etc/safebox/sealed present in audit AMI (must not be sealed yet)"
-    # The seal script must be installed so auditors can inspect it.
-    [[ -x $R/opt/safebox/bin/safebox-seal-image.sh ]] || fail "seal script missing from audit AMI"
 else
     [[ -f $R/etc/safebox/sealed ]] || fail "/etc/safebox/sealed missing from production image"
 fi
