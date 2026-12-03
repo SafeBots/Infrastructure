@@ -1,168 +1,163 @@
 #!/usr/bin/env python3
-"""
-attestation/verify/verify-attestation.py   (refactor.md Phase 3.4 / 5.3)
+"""Integrated relying-party hardware + auditor verification.
 
-The verifier — the "does the padlock light up" check from trust.html.
-
-Given (a) an attestation document from a running instance and (b) a user's
-trust policy (their chosen auditors + M), decide whether the instance is
-KOSHER: is its attested measurement in a set signed by M-of-N of the auditors
-THIS user trusts, and is that blessing still fresh (not expired/revoked)?
-
-This is deliberately the browser/relying-party side. It trusts NOTHING from the
-vendor — only the user's auditor root store and the hardware signature on the
-attestation doc.
-
-Divergences from web PKI it implements (trust.html):
-  - freshness/revocation: reject expired blessings; consult a revocation feed.
-  - the "certificate" is a SET entry, and membership is what's checked.
-
-HARDWARE NOTE: parsing/validating a real SEV-SNP report or NitroTPM attestation
-doc against AMD/AWS root certs is done by the per-cloud validators (stubs marked
-below). This module owns the auditor-PKI logic that sits ON TOP of a
-hardware-valid quote; it requires the hardware quote to already be verified.
+The production path takes raw evidence; no intermediate JSON result is trusted.
+The caller supplies local policy, fresh nonce and expected DER key out of band.
 """
 import argparse
 import base64
 import datetime as dt
+import fcntl
+import hashlib
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
-try:
-    from nacl.signing import VerifyKey
-    from nacl.exceptions import BadSignatureError
-except ImportError:
-    sys.exit("ERROR: PyNaCl required (pip install pynacl).")
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature
+from hardware.quote_verifier import verify_quote, read_bounded, require, VerificationError
 
 
-def canonical(obj: dict) -> bytes:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
-def verify_hardware_quote(attestation: dict) -> str:
-    """Verify the hardware-signed quote and return the attested measurement.
-
-    PER-CLOUD, HARDWARE-BOUND. Each returns the measurement ONLY if the quote
-    chains to the correct hardware root:
-      aws   : NitroTPM attestation doc signed by the Nitro hypervisor cert chain
-      gcp   : vTPM quote + SEV-SNP report -> VCEK -> AMD root
-      azure : vTPM quote + SEV-SNP/TDX report -> MAA / AMD|Intel root
-      oci   : SEV report -> AMD root
-    These validators are implemented against each cloud's cert chain; here we
-    require the caller to have run them and refuse to proceed on a bare doc.
-    """
-    root = attestation.get("root")
-    verified = attestation.get("_hardware_verified", False)
-    if not verified:
-        sys.exit("ERROR: attestation document has not passed hardware-root "
-                 f"verification for '{root}'. Run the per-cloud validator "
-                 "first; refusing to trust an unverified quote.")
-    return attestation["measurement"]
+def _unique(pairs):
+    result = {}
+    for k,v in pairs:
+        require(k not in result, 'duplicate JSON key')
+        result[k]=v
+    return result
 
 
-def is_revoked(measurement_id: str, revocation_feed: Path | None) -> bool:
-    """Consult a SIGNED revocation feed (attestation/revoke/revocation-feed.py).
-
-    The feed is the "OCSP for measurements": a signed, freshness-stamped,
-    monotonic document listing measurements pulled before their natural expiry.
-    Here we read the revoked set; the feed's signature/freshness/anti-rollback
-    checks are enforced by `revocation-feed.py check` (run alongside this, or
-    inline if the auditor key is threaded in).
-
-    FAIL CLOSED. If a revocation feed was REQUESTED (a path was passed) but we
-    cannot read or parse it, we must NOT return "not revoked" — that is fail-open
-    and lets an attacker who suppresses the feed resurrect a revoked measurement.
-    We raise, and the caller (main) turns that into a refusal. Only the case
-    where NO feed was configured at all (path is None) is a legitimate "no
-    revocation checking requested," and even then main warns.
-    """
-    if revocation_feed is None:
-        return False  # no feed requested at all — caller warns; not our hole
-    if not revocation_feed.exists():
-        raise RuntimeError(
-            f"revocation feed {revocation_feed} was requested but does not exist. "
-            "Refusing to certify: a missing feed cannot confirm not-revoked "
-            "(fail-closed). Refetch the feed and retry.")
-    try:
-        doc = json.loads(revocation_feed.read_text())
-    except (json.JSONDecodeError, OSError) as e:
-        raise RuntimeError(
-            f"revocation feed {revocation_feed} is unreadable/unparseable ({e}). "
-            "Refusing to certify (fail-closed).")
-    # Accept both the signed-feed shape {"feed":{"revoked":[...]}} and a plain
-    # {"revoked":[...]} for flexibility.
-    feed = doc.get("feed", doc)
-    return measurement_id in feed.get("revoked", [])
+def load_json(path):
+    return json.loads(read_bounded(path, 4*1024*1024), object_pairs_hook=_unique)
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Verify a Safebox is kosher for a user policy")
-    ap.add_argument("--attestation", type=Path, required=True,
-                    help="Attestation doc from the running instance")
-    ap.add_argument("--approved-entry", type=Path, required=True,
-                    help="The approved-set entry (M-of-N blessing) for this measurement")
-    ap.add_argument("--trust-policy", type=Path, required=True,
-                    help="User's root store: {auditors:{id:pubkey_b64}, m:int}")
-    ap.add_argument("--revocation-feed", type=Path, default=None)
-    args = ap.parse_args()
+def timestamp(value):
+    t=dt.datetime.fromisoformat(value)
+    require(t.tzinfo is not None,'timezone required')
+    return t
 
-    attestation = json.loads(args.attestation.read_text())
-    entry = json.loads(args.approved_entry.read_text())
-    policy = json.loads(args.trust_policy.read_text())
 
-    # 1. Hardware: what measurement is this box actually running?
-    attested_m = verify_hardware_quote(attestation)
+def verify_signature(key, obj, sig):
+    raw=base64.b64decode(key,validate=True)
+    Ed25519PublicKey.from_public_bytes(raw).verify(base64.b64decode(sig,validate=True),canonical(obj))
+    return raw
 
-    # 2. Does the approved entry even describe this measurement?
-    entry_m = entry.get("measurement")
-    if attested_m != entry_m:
-        sys.exit(f"NOT KOSHER: attested measurement != approved entry "
-                 f"({attested_m!r} vs {entry_m!r}).")
 
-    # 3. Freshness + revocation.
-    now = dt.datetime.now(dt.timezone.utc)
-    fresh_signers = []
-    for b in entry["blessings"]:
-        bl = b["blessing"]
-        exp = dt.datetime.fromisoformat(bl["expires_at"])
-        if exp < now:
-            continue  # expired blessing doesn't count (freshness)
-        # 4. Is this signer an auditor THIS USER trusts, and does the sig verify
-        #    under the user's pinned key for that auditor (not the doc's own)?
-        auditor = bl["auditor"]
-        trusted_key = policy["auditors"].get(auditor)
-        if not trusted_key:
-            continue  # signer not in the user's root store
+def quorum(attestation, entry, policy, now):
+    measurement=attestation['measurement']
+    require(entry.get('measurement')==measurement,'attested measurement != approved entry')
+    mid=hashlib.sha256(canonical({'cloud':attestation['cloud'],'root':attestation['root'],'m':measurement})).hexdigest()[:32]
+    require(entry.get('measurement_id')==mid,'measurement ID mismatch')
+    auditors=policy['auditors']; m=policy['m']
+    require(type(m) is int and 1<=m<=len(auditors),'invalid quorum policy')
+    keys=set(); signers=[]
+    for record in entry['blessings']:
         try:
-            VerifyKey(base64.b64decode(trusted_key)).verify(
-                canonical(bl), base64.b64decode(b["signature_b64"]))
-        except BadSignatureError:
-            continue
-        fresh_signers.append(auditor)
+            b=record['blessing']; auditor=b['auditor']
+            if (b.get('measurement_id')!=mid or b.get('measurement')!=measurement or b.get('cloud')!=attestation['cloud'] or b.get('root')!=attestation['root'] or not timestamp(b['blessed_at'])<=now<timestamp(b['expires_at'])): continue
+            key=verify_signature(auditors[auditor],b,record['signature_b64'])
+            if key in keys: continue
+            keys.add(key); signers.append(auditor)
+        except (KeyError,ValueError,TypeError,InvalidSignature): continue
+    require(len(signers)>=m,f'only {len(signers)} fresh trusted signatures; requires {m}')
+    return mid, sorted(signers)
 
-    if args.revocation_feed is None:
-        sys.stderr.write("WARNING: no --revocation-feed passed; proceeding without "
-                         "revocation checking. A revoked measurement will NOT be "
-                         "caught. Pass a signed feed in production.\n")
+
+def check_feeds(feeds, policy, mid, state, now):
+    # Require a fresh feed from EVERY pinned auditor; one trusted revocation
+    # vetoes certification. This trades availability for safety deliberately.
+    auditors=policy['auditors']; seen={}; revoked=False
+    old=state['feeds']; limit=policy.get('max_revocation_age_seconds',21600)
+    require(type(limit) is int and 0<limit<=86400,'invalid revocation freshness policy')
+    for doc in feeds:
+        feed=doc['feed']; auditor=feed['auditor']
+        require(auditor in auditors and auditor not in seen,'unexpected or duplicate revocation auditor')
+        verify_signature(auditors[auditor],feed,doc['signature_b64'])
+        issued=timestamp(feed['issued_at']); expires=timestamp(feed['next_update'])
+        require(issued<=now<expires and (expires-issued).total_seconds()<=limit,'stale or future revocation feed')
+        version=feed['version']; require(type(version) is int and version>=1,'invalid feed version')
+        digest=hashlib.sha256(canonical(feed)).hexdigest()
+        previous=old.get(auditor)
+        require(previous is None or (version>previous['version'] or (version==previous['version'] and digest==previous['digest'])),'revocation rollback or equivocation')
+        require(isinstance(feed['revoked'],list) and all(isinstance(x,str) for x in feed['revoked']),'invalid revoked list')
+        revoked |= mid in feed['revoked']
+        seen[auditor]={'version':version,'digest':digest}
+    require(set(seen)==set(auditors),'fresh signed feeds required from all trusted auditors')
+    return dict(old,**seen),revoked
+
+
+def atomic_state(path,state):
+    fd,name=tempfile.mkstemp(dir=path.parent,prefix='.attestation-state-')
     try:
-        revoked = is_revoked(entry["measurement_id"], args.revocation_feed)
-    except RuntimeError as e:
-        sys.exit(f"NOT KOSHER: {e}")
-    if revoked:
-        sys.exit(f"NOT KOSHER: measurement {entry['measurement_id']} is REVOKED.")
-
-    m_required = policy["m"]
-    distinct = sorted(set(fresh_signers))
-    if len(distinct) < m_required:
-        sys.exit(f"NOT KOSHER: only {len(distinct)} fresh trusted auditor "
-                 f"signatures ({distinct}); user requires M={m_required}.")
-
-    print("KOSHER ✅")
-    print(f"  measurement : {entry['measurement_id']}")
-    print(f"  cloud/root  : {attestation.get('cloud')}/{attestation.get('root')}")
-    print(f"  signed by   : {distinct} (M={m_required} satisfied)")
+        with os.fdopen(fd,'w') as f:
+            json.dump(state,f,sort_keys=True); f.flush(); os.fsync(f.fileno())
+        os.replace(name,path)
+        d=os.open(path.parent,os.O_DIRECTORY)
+        try: os.fsync(d)
+        finally: os.close(d)
+    finally:
+        if os.path.exists(name): os.unlink(name)
 
 
-if __name__ == "__main__":
-    main()
+def decide(att,entry,policy,feeds,state_path,nonce,now):
+    mid,signers=quorum(att,entry,policy,now)
+    # Lock is separate from atomically replaced state file. The relying-party
+    # directory must be private, persistent, and protected against rollback.
+    require(state_path.is_file(),'initialize private persistent verifier state before use')
+    with open(str(state_path)+'.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        state=load_json(state_path)
+        require(state.get('version')==1 and isinstance(state.get('feeds'),dict) and isinstance(state.get('nonces'),dict),'invalid verifier state')
+        policy_id=hashlib.sha256(canonical(policy['auditors'])).hexdigest()
+        require(state.get('auditor_policy_sha256',policy_id)==policy_id,'verifier state belongs to another auditor policy')
+        state['auditor_policy_sha256']=policy_id
+        updated,revoked=check_feeds(feeds,policy,mid,state,now)
+        # Preserve the high-water mark even for revoked evidence.
+        state['feeds']=updated
+        atomic_state(state_path,state)
+        require(not revoked,'measurement is REVOKED')
+        key=hashlib.sha256(nonce).hexdigest()
+        require(key not in state['nonces'],'replayed relying-party nonce')
+        # No automatic eviction: a fresh challenge must never be reused.
+        require(len(state['nonces'])<20000,'nonce ledger full; rotate verifier state through trusted operational procedure')
+        state['nonces'][key]=now.isoformat(); atomic_state(state_path,state)
+    return {'ok':True,'measurement_id':mid,'signers':signers,**att}
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--attestation',type=Path,required=True,help='raw vendor quote (JSON only in explicit fixture mode)')
+    ap.add_argument('--approved-entry',type=Path,required=True)
+    ap.add_argument('--trust-policy',type=Path,required=True)
+    ap.add_argument('--revocation-feed',type=Path,action='append',default=[])
+    ap.add_argument('--state',type=Path)
+    ap.add_argument('--nonce',help='fresh 32-byte relying-party challenge in hex')
+    ap.add_argument('--public-key',type=Path,help='expected DER SubjectPublicKeyInfo')
+    ap.add_argument('--test-fixture',action='store_true',help='synthetic auditor tests only')
+    args=ap.parse_args()
+    try:
+        entry=load_json(args.approved_entry); policy=load_json(args.trust_policy); now=dt.datetime.now(dt.timezone.utc)
+        if args.test_fixture:
+            att=load_json(args.attestation)
+            require(att.get('_hardware_verified') is True,'fixture has not passed hardware-root marker')
+            mid,signers=quorum(att,entry,policy,now)
+            for p in args.revocation_feed:
+                d=load_json(p); require(mid not in d.get('feed',d).get('revoked',[]),'measurement is REVOKED')
+            print('TEST FIXTURE ONLY: auditor PKI passed; NOT a hardware trust decision')
+            return
+        require(args.state is not None and args.nonce and args.public_key and args.revocation_feed,'production requires raw quote, local nonce/key, persistent state and signed revocation feeds')
+        cfg=policy['hardware']; cloud=cfg['cloud']; tech=cfg['tech']
+        nonce=bytes.fromhex(args.nonce); public_key=read_bounded(args.public_key,1024)
+        att=verify_quote(read_bounded(args.attestation),cloud,tech,cfg,nonce,public_key)
+        result=decide(att,entry,policy,[load_json(p) for p in args.revocation_feed],args.state,nonce,now)
+        print(json.dumps(result,sort_keys=True))
+    except Exception as e:
+        sys.exit(f'NOT KOSHER: {type(e).__name__}: {e}')
+
+
+if __name__=='__main__': main()

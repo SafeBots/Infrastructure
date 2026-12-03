@@ -833,3 +833,16 @@ npm test
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### Relying-party hardware verification adapter (release candidate)
+
+The Node-only `@safenet/protocol/hardware-verifier` export integrates the
+Infrastructure raw-evidence CLI with `Verify.boxAttestation`. It requires a
+fresh signed challenge, exact quote hash, authenticated image/measurement
+mapping and the expected P-256 identity key. Local auditor policy, signed
+revocation feeds, verifier state and trusted vendor dependencies are required.
+Adapters must return an authenticated `imageHash`, `measurementId` and explicit
+`confidential` status; a bare `{ok:true}` or self-reported confidential flag is
+insufficient. See Infrastructure's `attestation/verify/HARDWARE-VERIFICATION.md`
+for provisioning and invocation. Guest evidence acquisition and live hardware
+validation remain required; do not use unsigned announces for credential release.

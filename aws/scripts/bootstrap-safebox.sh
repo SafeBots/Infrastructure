@@ -2,6 +2,22 @@
 #
 # bootstrap-safebox.sh
 #
+# ┌─────────────────────────────────────────────────────────────────┐
+# │  DEVELOPMENT ONLY — NOT FOR PRODUCTION                         │
+# │                                                                 │
+# │  This script does NOT produce a secure Safebox. It has:         │
+# │   - No dm-verity (rootfs not integrity-protected)               │
+# │   - No Secure Boot (boot chain not signed)                      │
+# │   - No package pinning (versions not locked)                    │
+# │   - No sealed image (nondeterminism not normalized)             │
+# │                                                                 │
+# │  An instance built with this script CANNOT pass attestation     │
+# │  and will be rejected by any Safenet verifier.                  │
+# │                                                                 │
+# │  For production: use build-image.sh (Ubuntu) or                 │
+# │  nixos/scripts/build-verity-image.sh (NixOS).                   │
+# └─────────────────────────────────────────────────────────────────┘
+#
 # One-shot installer for the paste-IP onboarding path. The user runs this
 # on a fresh Linux VM (any cloud) after they've created an account on
 # safebots.org and received a registration token:
@@ -40,6 +56,20 @@
 #     uses a real cert issued by the central DNS API.
 
 set -euo pipefail
+
+# Mark this instance as dev-only. The attestation verifier checks for this
+# file and rejects the instance. It cannot pass M-of-N blessing.
+mkdir -p /etc/safebox
+echo "SAFEBOX_DEV_MODE=1" > /etc/safebox/dev-mode
+echo "built-by=bootstrap-safebox.sh" >> /etc/safebox/dev-mode
+echo "built-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /etc/safebox/dev-mode
+
+echo ""
+echo "════════════════════════════════════════════════════════════════"
+echo "  WARNING: This builds a DEVELOPMENT Safebox."
+echo "  It will NOT pass attestation. For production, use build-image.sh."
+echo "════════════════════════════════════════════════════════════════"
+echo ""
 
 if [[ $EUID -ne 0 ]]; then
     echo "ERROR: bootstrap must run as root (use sudo)" >&2

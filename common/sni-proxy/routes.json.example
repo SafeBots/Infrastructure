@@ -1,0 +1,6 @@
+{
+    "app.example.com": { "upstream": "10.0.0.2:443" },
+    "api.example.com": { "upstream": "10.0.0.3:443" },
+    "panel.example.com": { "upstream": "/run/containers/panel.sock" },
+    "*.example.com": { "upstream": "10.0.0.4:443" }
+}

@@ -52,9 +52,9 @@ variable "launch_authorization" {
 }
 
 variable "shape" {
-  description = "Compute shape; must support shielded instances (VM.Standard.E4.Flex or VM.Standard.E5.Flex)"
+  description = "Compute shape; must support SEV-SNP (VM.Standard.E5.Flex or VM.Standard.E6.Flex). E4 is SEV-only (weaker)."
   type        = string
-  default     = "VM.Standard.E4.Flex"
+  default     = "VM.Standard.E5.Flex"  # SEV-SNP capable (primary attestation path)
 }
 
 variable "shape_ocpus" {

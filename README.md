@@ -1,6 +1,6 @@
 # Safebots Infrastructure
 
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Source--Available-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-1.0.0--pre-yellow.svg)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-pre--release-orange.svg)](CHANGELOG.md)
 
@@ -80,7 +80,7 @@ The Inductive Security model is realized through a physical two-box architecture
 ┌─────────────────────────────────────────────────────────────┐
 │               OUTER SAFEBOX (Executor)                       │
 │                                                             │
-│  Frozen Nix image — fully open source — never updated       │
+│  Frozen Nix image — source-available — never updated       │
 │  except through governed succession                         │
 │                                                             │
 │  ┌─────────────────┐  ┌──────────────┐  ┌───────────────┐  │
@@ -123,7 +123,7 @@ The Inductive Security model is realized through a physical two-box architecture
 **Outer Safebox (Executor):**
 
 - **Frozen Nix image.** Built with Nix for hermeticity. The image is never updated in place — changes go through governed succession (a new image approved by the existing M-of-N quorum including the Software Signer). Every launch boots the exact same frozen bytes; the trust is in the governance-approved hash and the hardware measurement, not in who built it or how.
-- **Fully open source.** The entire outer Safebox is auditable by anyone. This is the trust anchor: you don't need to trust the operator, you verify the attestation quote against the governance-approved hash.
+- **Source-available.** The entire outer Safebox is auditable by anyone. This is the trust anchor: you don't need to trust the operator, you verify the attestation quote against the governance-approved hash.
 - **Protocol execution.** Each organization gets a per-org gVisor container running the U language runtime for Protocol execution. Protocols define step-by-step workflows — calling model runners (via private link to the inner Safebox), HTTPS endpoints, SMTP, Web3 signers. The Executor has the credentials and the egress; the Protocol container orchestrates the steps. Capability constraints are enforced at both the Protocol container (which services/actions are allowed) and the egress proxy (which domains are allowed).
 - **Per-org gVisor containers.** Each organization gets two gVisor-sandboxed containers: a Console container (PHP governance UI) and a Protocol container (U runtime). Same isolation model as the inner Safebox's per-tenant containers (same `safebox-container` wrapper, same flags, same enforcement). Neither container touches secrets; a credential proxy on the host injects credentials at call time. Per-org keys are HKDF-derived from the TPM-sealed master and encrypted at rest; decrypted only during one API call in the System Component's memory. See [`docs/EXECUTOR.md`](docs/EXECUTOR.md) for the full architecture and API.
 - **Transparent auth-rewriting proxy.** Existing PHP apps keep their `app.json` unchanged — the keys become bearer tokens that map to real credentials on the Executor. Outbound API calls are intercepted (iptables DNAT on the inner Safebox) and the Executor swaps the bearer token for the real credential, recomputes any HMAC/signature over the same payload, and makes the actual call. Incoming webhooks are verified with the real key and re-signed with the bearer key before forwarding. The payload is never modified — only the auth envelope changes.
@@ -135,7 +135,7 @@ The Inductive Security model is realized through a physical two-box architecture
 
 - **Standard Safebox image.** Runs the compute stack: N web apps (PHP on the Qbix Platform) responding to incoming HTTP/WebSocket requests, model inference containers (vLLM, Whisper, ComfyUI, U inference), and closed-source plugins. The System API manages container lifecycle (start, stop, install, snapshot, rollback) — it does not make external calls or run Protocols.
 - **Zero direct internet egress.** The inner Safebox's nftables OUTPUT chain drops all traffic except to the outer Safebox's private IP. Outbound API calls from web apps are intercepted and routed through the Executor's auth-rewriting proxy. The web app's `app.json` keys are bearer tokens; the real credentials never leave the Executor.
-- **Verified closed source.** The two-box architecture enables the transition from open-source to proprietary code while maintaining verifiable trust. The inner Safebox can run closed-source plugins — the outer Safebox (open source, auditable) controls what leaves. Proprietary plugins are released only to inner Safeboxes whose outer Safebox is attested by an M-of-N auditor set. "You can fork the lock. You can't fork the fact that no one trusts your key."
+- **Verified closed source.** The two-box architecture enables the transition from open-source to proprietary code while maintaining verifiable trust. The inner Safebox can run closed-source plugins — the outer Safebox (source-available, auditable) controls what leaves. Proprietary plugins are released only to inner Safeboxes whose outer Safebox is attested by an M-of-N auditor set. "You can fork the lock. You can't fork the fact that no one trusts your key."
 
 ### Container isolation is provable by inspecting one file
 
@@ -480,12 +480,15 @@ The Infrastructure layer does NOT defend against:
 
 ### Post-quantum hybrid verification
 
-The system component implements hybrid post-quantum OCP claim verification via `ocpVerify.js`. Every governance claim — image blessings, key rotations, delegation chains — carries dual signatures: ES256 (P-256 + SHA-256) and ML-DSA-65 (FIPS 204). The verifier checks both; a break in either scheme alone does not compromise the system. Keys are identified by `data:key/` URIs:
+The system component supports multiple signature algorithms for OCP claim verification via `ocpVerify.js`. Hybrid resistance requires verification policy to mandate valid signatures from independent cryptographic families over the same claim. Checking only the signatures supplied with a claim does not establish this guarantee. Keys are identified by `data:key/` URIs:
 
-- `data:key/es256;base64,<SPKI-DER>` — 91-byte P-256 public key
-- `data:key/ml-dsa-65;base64,<raw-1952-byte-pk>` — 1952-byte ML-DSA-65 public key
+- `data:key/es256;base64,<SPKI-DER>` — 91-byte P-256 public key (classical, FIDO2 hardware tokens)
+- `data:key/ml-dsa-65;base64,<raw-1952-byte-pk>` — 1952-byte ML-DSA-65 public key (FIPS 204, lattice-based PQ)
+- `data:key/slh-dsa-shake-256f;base64,<raw-64-byte-pk>` — 64-byte SLH-DSA public key (FIPS 205, hash-based PQ, opt-in)
 
-The governance key registry (`governanceKeys.js`) supports identity deduplication: a signer with both an ES256 key and an ML-DSA-65 key counts once toward M-of-N thresholds. Key rotation is rate-limited with exponential backoff.
+ML-DSA-65 is the default post-quantum algorithm. SLH-DSA-SHAKE-256f (SPHINCS+) is available as an opt-in alternative based on hash-based security assumptions. Signatures are larger (49856 bytes vs 3309) but governance claims happen a few times a day. Both PQ algorithms use `@noble/post-quantum`, lazy-loaded on first use.
+
+The governance key registry (`governanceKeys.js`) supports identity deduplication: a signer with ES256, ML-DSA-65, and SLH-DSA keys counts once toward M-of-N thresholds. Key rotation is rate-limited with exponential backoff.
 
 ### Measured TEE launcher
 
@@ -501,7 +504,7 @@ This establishes the full measurement chain from source code to running binary, 
 
 ### Auditable image chain
 
-Both this repo and [Safenet](https://github.com/Safebots/Safenet) are open source. Together they produce auditable disk images: Infrastructure at commit X plus Safenet at commit Y yields a golden image with SHA-256 hash H, and running Safeboxes attest to that hash via PCR measurements. The Safenet governance quorum publishes `image_blessing` claims — signed with hybrid ES256 + ML-DSA-65 — that approve specific image hashes, closing the loop between source code and running infrastructure.
+Both this repo and [Safenet](https://github.com/Safebots/Safenet) are source-available. Together they produce auditable disk images: Infrastructure at commit X plus Safenet at commit Y yields a golden image with SHA-256 hash H, and running Safeboxes attest to that hash via PCR measurements. The Safenet governance quorum publishes `image_blessing` claims — signed with hybrid ES256 + ML-DSA-65 — that approve specific image hashes, closing the loop between source code and running infrastructure.
 
 ### What's pending before we'd claim "audited"
 
@@ -575,4 +578,4 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Safebots Source-Available License v1.1. See [LICENSE](LICENSE). Earlier grants and third-party terms remain in effect.

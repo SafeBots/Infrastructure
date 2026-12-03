@@ -284,7 +284,7 @@ docs/
 
 ## License
 
-By contributing to Safebots Infrastructure, you agree that your contributions will be licensed under the Apache 2.0 License.
+New contributions are accepted under the Safebots Source-Available License v1.1. Contributors must have the rights needed to submit their work; obtain a separate written contribution agreement if Safebots needs additional relicensing rights. Prior contributions and third-party material retain their applicable grants.
 
 ---
 

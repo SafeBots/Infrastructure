@@ -11,6 +11,69 @@ This project will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased — 1.0.0 pre-release]
 
+### Grokers self-patching, member data capture, Panel Monitoring/Logs (Dec 2, 2026)
+
+#### Added
+
+- **Grokers self-patching integration** (`selfPatch.js`) — full pipeline: index org code with Grokers tree-sitter (zero LLM tokens), run static vulnerability checks (SQL injection, command injection, path traversal, unsafe deserialization, missing auth), generate patch records, submit as M-of-N governance proposals (`patch_deploy` type), build sanitized upstream PR requests. Scan state tracking, per-org patch storage on ZFS. HTTP API: `POST /selfpatch/scan`, `GET /selfpatch/scan/:id`, `GET /selfpatch/scans`, `GET /selfpatch/patches/:orgId`, `POST /selfpatch/pr`, `GET /selfpatch/stats`. 44 tests.
+- **Member data capture / ingress service** (`memberCapture.js`) — pre-app capture of user-provided data, encrypted to user's Safecloud key before the app processes it. `CaptureStore` with per-user folder structure, metadata/data separation. `IngressCapture` middleware: method filtering, path exclusions, user attribution (session, OCP signature, publisher match), SHA-256 checksums, AES-256-GCM symmetric encryption with HKDF key derivation, per-request ephemeral ECDH for user public key encryption. `ContributedDataAdapter` for app-contributed derived data with `contributed` provenance label (vs `captured` for ingress). `CollaborativeFolder` management with participant add/remove. Retention enforcement. HTTP API: `GET /capture/list`, `GET /capture/stats`, `GET /capture/ingress-stats`, `POST /capture/contribute`, `POST /capture/retention`. 56 tests.
+- **Panel Monitoring tab** (`Panel_Monitoring.php`) — unified monitoring dashboard: active triggers, query/file/egress baselines, anomaly engine training status, query heat maps by table/row-range, file/egress heat maps, call-site map with deployment diff, incident history with drill-down, sentinel status and heartbeat history, inspector check execution (10 pre-registered mechanical checks), trigger-resume governance, self-patching scan management, member data capture stats.
+- **Panel Log tab** (`Panel_Logs.php`) — unified audit trail across 12 log categories (query, egress, file, governance, credential, trigger, sentinel, incident, selfpatch, capture, authority, container). Role-based visibility: owners see all, signers see all with credential values redacted to SHA-256 hashes, auditors see governance/trigger/sentinel/incident/authority, members see own capture data only. Category-specific drill-down queries, log export for owners, summary analytics by category and severity.
+- **Server.js wiring** — selfPatch and memberCapture handlers registered on control socket: `/selfpatch/*` and `/capture/*` routes.
+
+### Authority key rotation, Panel authority (Dec 1, 2026)
+
+#### Added
+
+- **Automatic key rotation** (`attestation/keygen/authority-rotate.js`) — generates fresh Ed25519 keypairs, signs a `key_rotation` OCP claim with the old key (proving continuity), seals new keys to TPM, archives old keys. Verifiable rotation chain: each rotation links to the previous via the old key's signature. Configurable grace period (default 30 days). Auto-rotation on boot after configurable offline threshold (harvest-now-decrypt-later defense). Crypto-agile: rotation claim can use Ed25519, ML-DSA-65, or SLH-DSA-SHAKE-256f.
+- **Rotation HTTP API** (`opsAuthority.js`) — `POST /authority/rotate` endpoint with rate limiting, `GET /authority/rotations` for rotation history. Control-socket only.
+- **Panel authority rotation** (`Panel_Authority.php`) — `rotate()` for manual rotation (owners only), `rotations()` for history (owners/signers/auditors), `checkAutoRotate()` for boot-time auto-rotation with configurable offline threshold policy.
+- **End-to-end rotation tests** (`test-keygen.js`) — 14 new tests (30 total): rotation generates different keys, archives old keys, rotation claim verifies against old key, new keys can sign, double rotation chain verification (original → mid → current), post-rotation ceremony validation.
+- **Two-party credential decryption** (`credentialSplit.js`) — executor share + org share combined per-request via HKDF, wiped after each API call. Full encrypt/decrypt/rekey pipeline. 10 tests covering round-trip, wrong-share rejection, cross-org isolation, and single-party-to-split migration.
+- **Sentinel** (`sentinel.js`) — host integrity watchdog. In-memory Ed25519 signing key (never on disk). Baseline recording (file hashes, listening sockets, SUID binaries, process maps, outbound connections). Periodic scanning with change detection. Signed heartbeat every 60s. Alert-first dispatch. Restart endpoint with 5-minute cooldown. 9 tests.
+- **Inspector** (`inspector.js`) — VPD applied to Safebox state. 10 pre-registered mechanical checks (ld.so.preload, cron, SUID, /etc/hosts, listeners, node binary, outbound connections, dm-verity, root read-only). Rate-limited (30/hr, 2s minimum). HTTP handler for single and batch checks. 5 tests.
+- **Incident response** (`incidentResponse.js`) — freeze container cgroup, collect filesystem diff against base image, encrypt evidence for forensic Safebox, structured incident records, verdict processing (clean → unfreeze, malicious → keep frozen + suspend org + blacklist auditors). 4 tests.
+- **Rescuer** (`rescuer.js`) — manifest-scoped rescue (path traversal and system path rejection), encrypted file extraction, sentinel-conditioned snapshot retention, fallback eligibility checks (inspected, pre-contamination, schema-version match). 8 tests.
+- **Auditor accountability** (`auditorAccountability.js`) — network-wide auditor blacklisting after malicious verdict. Deployment validation against blacklist. Quorum policy enforcement (minimum M, single-entity-per-key). Persistent JSON blacklist. 7 tests.
+- **Host integrity test suite** (`test/testHostIntegrity.js`) — 46 end-to-end tests covering all 6 new components. Combined with keygen tests: 76 tests total.
+- **Amazon Ergo** (`MODELS.md`) — 1.1T MoE (55B active), 256 routed experts + 1 shared per layer, 1M context, 128K max output. Amazon's first open-weight frontier model. Optimized for coding and agentic execution. #1 U.S. open-weight on FrontierSWE v2 and DeepSWE. MXFP4/MXFP8/BF16 weights on HuggingFace. Amazon Ergo Open-Weights License (commercial OK, MaaS over $20M needs separate agreement). New runner: ergo.
+- **Query proxy** (`queryProxy.js`) — MySQL wire protocol interceptor. Call-site index verification (`/* _sb:INDEX */`), DDL blocking, query shape validation (table, type, columns), row rate limiting per call-site per table, table ACLs, org suspension/resume. TCP proxy server speaks MySQL wire protocol. 18 tests.
+- **Behavioral anomaly engine** (`anomalyEngine.js`) — five detection algorithms: Lindy heuristic (cold-data access), coverage detection, sequential scan detection, access breadth-vs-depth ratio, relation-unlinked access (Streams-aware). Baseline learning during configurable training period. Randomized thresholds drawn at startup, held in memory only. 4 tests.
+- **File proxy** (`fileProxy.js`) — read velocity limits, file type restrictions (blocks .php/.rb/.py/.env/.key/etc.), path prefix ACLs, write-to-unexpected-path anomaly, large-file-read anomaly. Baseline learning for write paths. 6 tests.
+- **Egress proxy** (`egressProxy.js`) — M-of-N governed domain allowlist with wildcard support, per-domain rate limiting, method restrictions, payload size limits. Bearer-to-credential auth-rewriting via two-party credential split. New-endpoint anomaly tracking during training. 8 tests.
+- **PHP call-site tools** (`callsite/php/`) — `safebox-callsite-injector.php` (auto_prepend_file wrapper for PDO/mysqli, debug_backtrace lookup, `/* _sb:INDEX */` prepend) and `analyze-callsites.js` (PHP AST regex walker, generates call-site map JSON). 1 test.
+- **Ruby/Rails call-site tools** (`callsite/ruby/`) — `safebox_callsite_injector.rb` (Railtie + ActiveRecord adapter prepend, caller_locations lookup) and `analyze-callsites.js` (Ruby AST regex walker, Rails model→table inference). 1 test.
+- **Node.js call-site injector** (`callsite/node/safebox-callsite-injector.js`) — `--require` hook patching mysql2 and pg via Module._load interception. Error().stack parsing for call-site lookup. 2 tests.
+- **Panel governance pipeline** (`Panel_Governance.php`) — unified propose/approve/execute flow. 12 proposal types. propose() and approve() require owners or signers. execute() requires owners. pending() and proposal() for auditors.
+- **Proxy + call-site test suite** (`test/testProxyAndCallsite.js`) — 42 end-to-end tests. Combined with keygen (30) and host integrity (46): 118 tests total.
+
+#### Changed
+
+- **SAFEBOXES-PLAN.md** — added Automatic Key Rotation, Two-Party Credential Decryption, Host Integrity (Sentinel through Member Data Capture), and multi-runtime commodity hosting (Ruby/Rails call-site injection via Railtie + ActiveRecord, supported runtimes table, Discourse/Mastodon/Redmine wiring, Redis/Sidekiq handling). Implementation priority expanded to 28 items. Added `key_rotation` and `credential_rekey` to governance proposal types.
+- **EXECUTOR.md** — updated key hierarchy to two-party split model (executor share + org share). Updated "What's on disk vs. what's in memory" table.
+
+#### Removed
+
+- **7 deprecated docs** — `docs/AWS-NITRO-SETUP.md`, `docs/INFRASTRUCTURE-SPEC.md` (raw chat transcript), `aws/docs/AMI-SECURITY-SUMMARY.md`, `aws/docs/ARCHITECTURE-COMPLETE.md`, `aws/docs/ARCHITECTURE.md`, `aws/docs/SUMMARY.md`, `aws/docs/QUICKSTART.md`. All referenced Nitro Enclaves, SSH, Amazon Linux, and/or cloud-init, superseded by the May 2026 hardening pass (`docs/HARDENING-PLAN.md`).
+- **6 historical docs annotated** — `aws/docs/SAFEBOX-COMPOSABLE-ARCHITECTURE.md`, `aws/docs/SAFEBOX-COMPLETE-SUMMARY.md`, `aws/docs/SAFEBOX-FINAL-APRIL-2026.md`, `aws/docs/SAFEBOX-ZFS-DOCKER-MARIADB-ARCHITECTURE.md`, `aws/docs/SECURITY-HARDENING.md`, `PRE-AMI-RUNBOOK.md` — marked as historical snapshots with pointers to current docs.
+
+### Governed proxy architecture, SPHINCS+, video models (Nov 26–30, 2026)
+
+#### Added
+
+- **Governed proxy architecture** (`docs/SAFEBOXES-PLAN.md`, `docs/fixing.html`) — database and file storage behind proxies on the Executor that the app cannot bypass. Call-site index enforcement via SQL comments (`/* _sb:42 */`). Five behavioral anomaly signals (Lindy heuristic, coverage detection, sequential scan, breadth-vs-depth, relation-graph deviation). Randomized detection thresholds. Self-patching loop with autonomous vulnerability tracing and upstream PR submission. Governed egress with auth-rewriting for Telegram, Facebook, Stripe, SMTP, Web3. Logging to append-only ZFS with email/webhook/Panel notifications. Unified governance pipeline with 10 proposal types. Default two-box deployment; three-box opt-in for high-security.
+- **SLH-DSA-SHAKE-256f / SPHINCS+** (`ocpVerify.js`, `PQClaim.js`, `governanceKeys.js`) — hash-based PQ signatures (FIPS 205) as opt-in alternative to ML-DSA-65 (FIPS 204). Highest confidence PQ security (breaks only if SHAKE breaks). 49856-byte signatures. Auto-detected from `data:key/slh-dsa-shake-256f;base64,<pk>` URI. ML-DSA-65 remains default. Backward compatible.
+- **Video models** (`MODELS.md`) — Pika H3 Flex (33B, native audio, 15s clips in 7s, #1 DesignArena), HunyuanVideo 1.5 (~13B, Tencent), CogVideoX-5B (5B, Zhipu AI). Four new runners: pika-h3, hunyuan-video, cogvideo, ltx-video.
+- **TTY/PTY blocking** (`docs/SECURITY-LAYERS.md`) — gVisor Sentry intercepts openat() on /dev/tty and /dev/pts/*. Whitelist governance lifecycle documented.
+- **Governed proxy paper** (`governed-proxy.tex`) — 12-page paper for USENIX Security '27 Cycle 2 (deadline Jan 26, 2027).
+- **Declarative security paper §14** (`declarative-security.tex`) — parameterized open enforcement section added. 20 pages total for IEEE TDSC (deadline Jan 15, 2027).
+
+#### Changed
+
+- **Wan 2.1 → Wan 2.2** (`MODELS.md`) — MoE architecture (27B total, 14B active), 10 pipelines including speech-to-video, animate, camera control. Apache 2.0.
+- **README.md** post-quantum section updated for three-algorithm support (ES256, ML-DSA-65, SLH-DSA).
+- **PQClaim.js** refactored from single-algorithm to algorithm registry pattern.
+
 ### System component (May 20, 2026) — Node.js HTTP API with HMAC
 
 The privileged-operations interface for Safebox is now a small Node.js HTTP API listening on `127.0.0.1:7780`. Safebox Node sends HMAC-signed JSON; the System component validates, dispatches to `child_process.execFile`, and returns the result.

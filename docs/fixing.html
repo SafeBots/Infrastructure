@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
+<title>Safebox Self-Fixing Infrastructure</title>
+<meta name="description" content="Safebox detects attacks, suspends access, patches the vulnerability, and submits the fix upstream — all while your data stays safe.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Safebox Self-Fixing Infrastructure">
+<meta property="og:description" content="Safebox detects attacks, suspends access, patches the vulnerability, and submits the fix upstream — all while your data stays safe.">
+<meta property="og:url" content="https://safebots.ai/fixing.html">
+<meta property="og:image" content="https://safebots.ai/img/safebots/safebots.jpg">
+<meta property="og:image:secure_url" content="https://safebots.ai/img/safebots/safebots.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Safebox Self-Fixing Infrastructure">
+<meta name="twitter:description" content="Safebox detects attacks, suspends access, patches the vulnerability, and submits the fix upstream — all while your data stays safe.">
+<meta name="twitter:image" content="https://safebots.ai/img/safebots/safebots.png">
+<meta name="twitter:url" content="https://safebots.ai/fixing.html">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0a0e1a;
+  --bg-card: #111827;
+  --fg: #e0e4ef;
+  --fg-muted: #8b92a8;
+  --teal: #5eead4;
+  --teal-dim: #2dd4bf;
+  --green: #4ade80;
+  --purple: #a78bfa;
+  --pink: #e879a0;
+  --orange: #fb923c;
+  --red: #f87171;
+  --cyan-glow: rgba(94,234,212,0.08);
+  --purple-glow: rgba(167,139,250,0.08);
+  --pink-glow: rgba(232,121,160,0.08);
+  --orange-glow: rgba(251,147,60,0.08);
+  --border: rgba(255,255,255,0.06);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0;
+  overflow-x: hidden; max-width: 100vw;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--teal); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ─── layout ───────────────────────────────────────────────── */
+
+.wrapper {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  position: sticky; top: 0;
+  width: 260px; min-width: 260px;
+  height: 100vh;
+  padding: 40px 24px 40px 28px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.1) transparent;
+}
+
+.sidebar-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--teal);
+  margin: 0 0 20px 0;
+}
+
+.toc a {
+  display: block;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--fg-muted);
+  border-left: 2px solid transparent;
+  transition: all 0.15s;
+  line-height: 1.4;
+}
+.toc a:hover { color: var(--fg); text-decoration: none; }
+.toc a.active {
+  color: var(--teal);
+  border-left-color: var(--teal);
+  background: var(--cyan-glow);
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 48px 56px 80px;
+  max-width: 900px;
+}
+
+/* ─── hero ──────────────────────────────────────────────────── */
+
+.badge {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--teal);
+  border: 1px solid rgba(94,234,212,0.3);
+  border-radius: 100px;
+  padding: 4px 14px;
+  margin-bottom: 16px;
+}
+
+h1 {
+  font-size: 42px;
+  font-weight: 800;
+  line-height: 1.15;
+  margin: 0 0 16px 0;
+  letter-spacing: -0.02em;
+}
+h1 .accent { color: var(--teal); }
+
+.subtitle {
+  font-size: 18px;
+  color: var(--fg-muted);
+  margin: 0 0 48px 0;
+  max-width: 600px;
+  line-height: 1.65;
+}
+
+/* ─── sections ─────────────────────────────────────────────── */
+
+section { margin-bottom: 56px; }
+
+h2 {
+  font-size: 26px;
+  font-weight: 700;
+  margin: 0 0 20px 0;
+  padding-top: 20px;
+  letter-spacing: -0.01em;
+}
+
+h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 32px 0 12px 0;
+  color: var(--fg);
+}
+
+p { margin: 0 0 16px 0; }
+
+/* ─── cards ─────────────────────────────────────────────────── */
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 28px 28px 24px;
+  margin-bottom: 20px;
+  position: relative;
+  overflow: hidden;
+}
+.card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+}
+.card.glow-teal::before { background: linear-gradient(90deg, var(--teal), transparent); }
+.card.glow-purple::before { background: linear-gradient(90deg, var(--purple), transparent); }
+.card.glow-pink::before { background: linear-gradient(90deg, var(--pink), transparent); }
+.card.glow-orange::before { background: linear-gradient(90deg, var(--orange), transparent); }
+.card.glow-green::before { background: linear-gradient(90deg, var(--green), transparent); }
+
+.card-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+.card-label.teal { color: var(--teal); }
+.card-label.purple { color: var(--purple); }
+.card-label.pink { color: var(--pink); }
+.card-label.orange { color: var(--orange); }
+.card-label.green { color: var(--green); }
+
+.card-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0 0 10px 0;
+}
+
+.card p { color: var(--fg-muted); font-size: 15px; margin: 0; }
+
+/* ─── comparison blocks ────────────────────────────────────── */
+
+.compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 20px 0;
+}
+.compare-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+}
+.compare-icon {
+  font-size: 20px;
+  margin-bottom: 8px;
+}
+.compare-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.compare-label.bad { color: var(--red); }
+.compare-label.good { color: var(--green); }
+.compare-item p { color: var(--fg-muted); font-size: 14px; margin: 0; }
+
+/* ─── flow diagram ─────────────────────────────────────────── */
+
+.flow {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin: 32px 0;
+  overflow-x: auto;
+}
+.flow-step {
+  flex: 1;
+  min-width: 120px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 16px 14px;
+  text-align: center;
+  position: relative;
+}
+.flow-step:first-child { border-radius: 10px 0 0 10px; }
+.flow-step:last-child { border-radius: 0 10px 10px 0; }
+.flow-step:not(:last-child)::after {
+  content: '→';
+  position: absolute;
+  right: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--teal);
+  font-size: 16px;
+  z-index: 1;
+  background: var(--bg);
+  padding: 2px;
+}
+.flow-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--teal);
+  margin-bottom: 6px;
+}
+.flow-label {
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.4;
+}
+
+/* ─── trigger table ────────────────────────────────────────── */
+
+.trigger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin: 20px 0;
+}
+.trigger-table th {
+  text-align: left;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.trigger-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+  vertical-align: top;
+}
+.trigger-table tr:hover td { background: rgba(255,255,255,0.02); }
+.trigger-table .location {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.trigger-table .location.data { color: var(--teal); }
+.trigger-table .location.exec { color: var(--purple); }
+.trigger-table .location.app { color: var(--orange); }
+
+/* ─── key insight boxes ────────────────────────────────────── */
+
+.insight {
+  border-left: 3px solid var(--teal);
+  padding: 16px 20px;
+  margin: 24px 0;
+  background: var(--cyan-glow);
+  border-radius: 0 8px 8px 0;
+}
+.insight p { margin: 0; color: var(--fg); font-size: 15px; }
+.insight strong { color: var(--teal); }
+
+/* ─── footer ───────────────────────────────────────────────── */
+
+footer {
+  border-top: 1px solid var(--border);
+  padding: 32px 0;
+  margin-top: 40px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+footer a { color: var(--teal); }
+
+/* ─── mobile ───────────────────────────────────────────────── */
+
+.mobile-toc {
+  display: none;
+  position: sticky; top: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  z-index: 10;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 12px 16px;
+  scrollbar-width: none;
+}
+.mobile-toc::-webkit-scrollbar { display: none; }
+.mobile-toc a {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--fg-muted);
+  padding: 4px 10px;
+  border-bottom: 2px solid transparent;
+}
+.mobile-toc a.active {
+  color: var(--teal);
+  border-bottom-color: var(--teal);
+}
+
+@media (max-width: 860px) {
+  .sidebar { display: none; }
+  .mobile-toc { display: block; }
+  .main { padding: 24px 16px 60px; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 22px; }
+  .compare { grid-template-columns: 1fr; }
+  .flow { flex-wrap: wrap; }
+  .flow-step { min-width: 100%; border-radius: 8px !important; margin-bottom: 8px; }
+  .flow-step:not(:last-child)::after { display: none; }
+}
+
+@media (max-width: 400px) {
+  .main { padding: 16px 12px 48px; }
+  .card { padding: 20px 16px; }
+}
+</style>
+</head>
+<body>
+
+<nav class="mobile-toc" id="mobileToc">
+  <a href="#problem">The Problem</a>
+  <a href="#three-box">Three Boxes</a>
+  <a href="#detection">Detection</a>
+  <a href="#triggers">20 Triggers</a>
+  <a href="#behavioral">Behavior</a>
+  <a href="#callsite">Call-Site</a>
+  <a href="#thresholds">Thresholds</a>
+  <a href="#patching">Self-Patching</a>
+  <a href="#hosting">Hosting</a>
+  <a href="#comparison">Comparison</a>
+</nav>
+
+<div class="wrapper">
+
+<aside class="sidebar">
+  <div class="sidebar-title">Self-Fixing Infra</div>
+  <nav class="toc" id="desktopToc">
+    <a href="#problem">The Problem</a>
+    <a href="#three-box">Three Boxes</a>
+    <a href="#detection">Asymmetric Detection</a>
+    <a href="#triggers">20 Triggers</a>
+    <a href="#behavioral">Behavioral Detection</a>
+    <a href="#callsite">Call-Site Index</a>
+    <a href="#thresholds">Randomized Thresholds</a>
+    <a href="#patching">Self-Patching Loop</a>
+    <a href="#hosting">Commodity Hosting</a>
+    <a href="#comparison">vs. Traditional Hosting</a>
+  </nav>
+</aside>
+
+<main class="main">
+
+  <!-- hero -->
+  <div class="badge">Three-Box Architecture</div>
+  <h1>Your app gets hacked.<br><span class="accent">Safebox fixes it.</span></h1>
+  <p class="subtitle">Safebox detects the attack, suspends database access, patches the vulnerability, and submits the fix upstream. Your data never leaves the box.</p>
+
+  <!-- §1 problem -->
+  <section id="problem">
+    <h2>What happens today when a PHP app gets hacked</h2>
+    <p>An attacker finds a vulnerability in your WordPress plugin, your Laravel controller, your custom PHP. They get remote code execution. From there, they read your database directly — credentials, user data, payment info. They exfiltrate it over the network. You find out days later from a breach notification service or a customer complaint.</p>
+    <p>The timeline: exploit → data theft → discovery → incident response → patch → deploy. The data is gone before step three.</p>
+
+    <div class="compare">
+      <div class="compare-item">
+        <div class="compare-label bad">✕ Traditional hosting</div>
+        <p>The app and the database are on the same machine. RCE means direct database access. The attacker reads everything before anyone notices.</p>
+      </div>
+      <div class="compare-item">
+        <div class="compare-label good">✓ Safebox three-box</div>
+        <p>The database is on a separate machine behind a query proxy. Every SQL statement is inspected. Anomalies trigger an instant suspension. The attacker can't read a row without the proxy seeing it.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- §2 three-box -->
+  <section id="three-box">
+    <h2>Three boxes, three jobs</h2>
+    <p>Instead of colocating everything on one server, Safebox separates your infrastructure into three isolated machines. Each has a single responsibility, and compromise of one does not give access to the others.</p>
+
+    <div class="card glow-teal">
+      <div class="card-label teal">Box 1 — App Safebox</div>
+      <div class="card-title">Code and compute</div>
+      <p>Your PHP or Node.js app runs here, inside a gVisor sandbox. Tiny disk. No database. No direct network access. If an attacker gets RCE, they have compute but no data — every database query goes through the proxy on Box 2.</p>
+    </div>
+
+    <div class="card glow-purple">
+      <div class="card-label purple">Box 2 — Data Safebox</div>
+      <div class="card-title">Databases and files</div>
+      <p>MySQL, PostgreSQL, and file storage live here, behind a query proxy and a file proxy. The proxy sees every SQL statement and every file read. It enforces rate limits, blocks DDL, watches for anomalies, and can suspend access instantly. The attacker on Box 1 cannot bypass it — it runs on a separate VM with its own verified root filesystem.</p>
+    </div>
+
+    <div class="card glow-orange">
+      <div class="card-label orange">Box 3 — Executor</div>
+      <div class="card-title">Governance and credentials</div>
+      <p>API keys, the egress proxy, M-of-N governance, and the auth-rewriting proxy live here. Your app never sees real API keys — it uses bearer tokens that the Executor swaps for real credentials at call time. If the app is compromised, the attacker gets bearer tokens, not secrets.</p>
+    </div>
+
+    <div class="insight">
+      <p><strong>The separation is the security.</strong> In traditional hosting, hacking the app gives you the database. In three-box Safebox, hacking the app gives you compute on an empty machine. The data is behind a proxy on a different VM that the attacker cannot reach.</p>
+    </div>
+  </section>
+
+  <!-- §3 detection -->
+  <section id="detection">
+    <h2>Asymmetric detection</h2>
+    <p>The monitoring code is open source. You can read exactly what Safebox watches for. What you cannot know are the detection parameters: the thresholds, the baseline models, and which database columns are traps.</p>
+    <p>This is analogous to public-key cryptography. The algorithm is published. The key is secret. Knowing the algorithm does not help you invert the key.</p>
+
+    <div class="compare">
+      <div class="compare-item">
+        <div class="compare-label teal" style="color:var(--teal)">Public (open source)</div>
+        <p>Categories we monitor: row velocity, column access patterns, cold-data access, coverage detection. The formula: threshold = baseline × k.</p>
+      </div>
+      <div class="compare-item">
+        <div class="compare-label purple" style="color:var(--purple)">Private (per-instance)</div>
+        <p>The actual value of k (generated at startup). The baseline model (learned per-app). The heat map of which row ranges are "cold." All stored in proxy memory on Box 2 — never written to disk.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- §4 triggers -->
+  <section id="triggers">
+    <h2>20 mechanical triggers</h2>
+    <p>These are not AI-powered anomaly detectors. They are mechanical tripwires — simple rules that fire when a threshold is crossed. No false positives from model drift. No training data to poison.</p>
+
+    <div style="overflow-x:auto">
+    <table class="trigger-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Trigger</th>
+          <th>What fires it</th>
+          <th>Where</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>Row velocity</td><td>SELECT returning more rows/min than baseline</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>2</td><td>Full table scan</td><td>SELECT without WHERE on large tables</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>3</td><td>Column access</td><td>Reading columns this handler has never read</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>4</td><td>DDL attempt</td><td>DROP / ALTER / TRUNCATE hits the proxy</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>5</td><td>Cross-tenant</td><td>Query references a different tenant ID</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>6</td><td>Write-after-read-only</td><td>INSERT/UPDATE on a long-read-only table</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>7</td><td>Bulk export</td><td>Sequential LIMIT pagination pattern</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>8</td><td>File read velocity</td><td>Reading &gt; N files/sec from uploads</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>9</td><td>File type anomaly</td><td>Reading .sql, .env, .key, .pem for first time</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>10</td><td>Unexpected write path</td><td>File write to a path prefix not in baseline</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>11</td><td>Large file read</td><td>Single file read above N MB outside normal</td><td class="location data">Data Safebox</td></tr>
+        <tr><td>12</td><td>Egress burst</td><td>Spike in outbound API calls</td><td class="location exec">Executor</td></tr>
+        <tr><td>13</td><td>New endpoint</td><td>API call to a URL path the app never called</td><td class="location exec">Executor</td></tr>
+        <tr><td>14</td><td>Payload size</td><td>Request body much larger than baseline</td><td class="location exec">Executor</td></tr>
+        <tr><td>15</td><td>Error rate spike</td><td>Sudden increase in 4xx/5xx responses</td><td class="location exec">Executor</td></tr>
+        <tr><td>16</td><td>SMTP anomaly</td><td>Email to unknown recipients or bulk above baseline</td><td class="location exec">Executor</td></tr>
+        <tr><td>17</td><td>Blocked syscall</td><td>seccomp rejects a system call</td><td class="location app">App Safebox</td></tr>
+        <tr><td>18</td><td>Exec rejection</td><td>Node.js exec hook blocks a process spawn</td><td class="location app">App Safebox</td></tr>
+        <tr><td>19</td><td>PHP function block</td><td>Attempt to call a disabled PHP function</td><td class="location app">App Safebox</td></tr>
+        <tr><td>20</td><td>TTY open attempt</td><td>openat() on /dev/tty or /dev/pts/*</td><td class="location app">App Safebox</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <div class="insight">
+      <p><strong>Most triggers run outside the app box.</strong> Triggers 1–11 run on the Data Safebox's proxies. Triggers 12–16 run on the Executor. The attacker compromised Box 1 — they cannot reach Box 2 or Box 3 to disable the monitoring.</p>
+    </div>
+  </section>
+
+  <!-- §5 behavioral detection -->
+  <section id="behavioral">
+    <h2>Behavioral anomaly detection</h2>
+    <p>Instead of injecting fake data into your tables (which would pollute your app's interface), the proxy watches the access pattern itself. No fake rows, no fake columns. Five behavioral signals catch the vacuum pattern directly.</p>
+
+    <div class="card glow-teal">
+      <div class="card-label teal">Signal 1 — Lindy Heuristic</div>
+      <div class="card-title">Cold data access</div>
+      <p>Data has a temperature. Rows accessed yesterday are likely to be accessed today. Rows not accessed in 90 days are unlikely to be accessed today. An attacker vacuuming data reads cold rows — rows the app hasn't touched in months. The proxy tracks last-access time per row range and flags systematic sweeps through cold data.</p>
+    </div>
+
+    <div class="card glow-purple">
+      <div class="card-label purple">Signal 2 — Coverage Detection</div>
+      <div class="card-title">Table sweep</div>
+      <p>Normal app access is sparse — a user reads their streams, their friends' streams, maybe a few public ones. An attacker reads ALL streams. The proxy tracks what fraction of a table's rows have been read by a single session. Normal: less than 1%. Vacuum: 5%, 10%, heading toward 100%.</p>
+    </div>
+
+    <div class="card glow-pink">
+      <div class="card-label pink">Signal 3 — Relation-Unlinked Access</div>
+      <div class="card-title">Graph exploration</div>
+      <p>For apps using the Streams plugin, normal access follows the relation graph — you read streams you're subscribed to. An attacker reads streams sequentially regardless of relations. The proxy tracks whether each access follows a relation path from previously-accessed data. Systematic unlinked reads are exploration.</p>
+    </div>
+
+    <div class="card glow-orange">
+      <div class="card-label orange">Signal 4 — Sequential Scan</div>
+      <div class="card-title">Pagination pattern</div>
+      <p>Normal access has random-looking ID distributions. An attacker paginating through a table has monotonically increasing offsets. The proxy detects sequential ID access and regular OFFSET/LIMIT increments.</p>
+    </div>
+
+    <div class="card glow-green">
+      <div class="card-label green">Signal 5 — Breadth vs Depth</div>
+      <div class="card-title">Column harvesting</div>
+      <p>Normal users access many columns of few rows (load a profile). Attackers access few columns of many rows (extract all emails). The proxy tracks the columns-per-query vs rows-per-query ratio. A shift toward "few columns, many rows" is exfiltration.</p>
+    </div>
+
+    <div class="insight">
+      <p><strong>The attacker can't avoid all five signals simultaneously.</strong> Coverage detection catches breadth. Lindy catches depth into cold data. Sequential scan catches pagination. Relation-unlinked catches exploration. Breadth-vs-depth catches column harvesting. Meaningful exfiltration triggers at least one.</p>
+    </div>
+  </section>
+
+  <!-- §6 call-site index -->
+  <section id="callsite">
+    <h2>Call-site index enforcement</h2>
+    <p>The strongest control. At deploy time, the proxy's static analyzer walks your PHP codebase and finds every line of code that queries the database. Each call site gets a unique integer index. The result is a map: index 42 is <code>Users/handler.php:42</code> and it runs <code>SELECT id, name, email FROM users WHERE id = ?</code>.</p>
+    <p>At runtime, every query arrives at the proxy tagged with its index — tunneled as a SQL comment that both MySQL and PostgreSQL strip transparently:</p>
+    <p><code style="display:block;background:var(--bg-card);padding:12px 16px;border-radius:8px;font-size:14px;color:var(--teal);margin:12px 0">/* _sb:42 */ SELECT id, name, email FROM users WHERE id = ?</code></p>
+    <p>The proxy checks three things: is the index valid (injected code has no index), does the query shape match what that call site produces, and is the rate normal for that call site.</p>
+
+    <div class="compare">
+      <div class="compare-item">
+        <div class="compare-label bad">✕ Attacker injects SQL</div>
+        <p>No call-site index. Proxy flags it instantly. The injected code was never in the static analysis.</p>
+      </div>
+      <div class="compare-item">
+        <div class="compare-label bad">✕ Attacker calls existing function</div>
+        <p>Valid index, but query shape or volume doesn't match the model for that call site. Proxy flags the mismatch.</p>
+      </div>
+    </div>
+
+    <h3>M-of-N deployment updates</h3>
+    <p>The call-site map is derived from the deployed code. When new code is deployed through M-of-N governance, the proxy re-runs its static analyzer and generates a new map. The proxy only accepts the new map if the deployment was M-of-N signed. An attacker who injects code without governance approval gets no new call-site entries — every query from their code is flagged.</p>
+
+    <div class="insight">
+      <p><strong>The attacker's remaining action space: use the app normally.</strong> With call-site enforcement, the only queries that pass are queries from code paths the proxy has analyzed, with the shapes those paths produce, at the rates those paths normally fire. An attacker with RCE can invoke existing functions — and get the same data the app already serves to legitimate users. No exfiltration of anything the app doesn't already expose.</p>
+    </div>
+  </section>
+
+  <!-- §7 thresholds -->
+  <section id="thresholds">
+    <h2>Randomized thresholds</h2>
+    <p>Each trigger's detection multiplier is drawn from a range at startup. The row velocity limit is <code>baseline × k</code> where <code>k</code> is chosen uniformly from [k<sub>min</sub>, k<sub>max</sub>]. The attacker can read the open-source code and see the formula. But <code>k</code> is generated at startup, lives only in proxy memory on the Data Safebox, and is never written to disk.</p>
+    <p>The attacker must stay below <code>baseline × k<sub>min</sub></code> to guarantee they won't trigger the alarm. That forces exfiltration to near-normal speed. At near-normal speed, extraction of a meaningful dataset takes long enough that the vulnerability gets patched first.</p>
+
+    <div class="insight">
+      <p><strong>The goal is not to prevent all exfiltration.</strong> The goal is to make exfiltration so slow that the monitoring → report → patch → deploy cycle completes before meaningful data leaves. If the attacker is forced to operate at 1.9× baseline because they're guessing k<sub>min</sub> = 2, and the patch cycle takes 4 hours, they get 4 hours of near-normal read rates. For most apps, that's noise.</p>
+    </div>
+  </section>
+
+  <!-- §7 patching -->
+  <section id="patching">
+    <h2>Self-patching loop</h2>
+    <p>When a trigger fires, the system doesn't just alert. It fixes the problem.</p>
+
+    <div class="flow">
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <div class="flow-label">Trigger fires</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <div class="flow-label">DB suspended<br>App returns 503</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <div class="flow-label">Structured report generated</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <div class="flow-label">AI agent traces the vulnerability</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">5</div>
+        <div class="flow-label">Patch generated</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num">6</div>
+        <div class="flow-label">M-of-N approval → deploy</div>
+      </div>
+    </div>
+
+    <p>The structured report includes the trigger type, the table and column involved, the baseline and observed values, the HTTP handler path that triggered it, the full request, and the call stack. An AI agent on the Executor reads the app code (mounted read-only), traces the vulnerable code path, and generates a patch — a missing ACL check, an unescaped parameter, an exposed debug endpoint.</p>
+    <p>For the tenant's own code, the patch goes through M-of-N governance: auditors review, sign off, the patched code deploys, and the database resumes.</p>
+    <p>For upstream frameworks — WordPress core, a Laravel package, a Drupal module — the agent forks the repo, applies the patch, and opens a pull request with a sanitized incident analysis. No customer data in the PR, just the vulnerability class and the fix.</p>
+
+    <div class="insight">
+      <p><strong>The app is unavailable during the patching window.</strong> This is the correct tradeoff. Availability loss is recoverable. Data loss is not.</p>
+    </div>
+  </section>
+
+  <!-- §8 hosting -->
+  <section id="hosting">
+    <h2>Hardened commodity hosting</h2>
+    <p>The three-box architecture works for any PHP or Node.js application without code changes. Your existing WordPress site, your Laravel app, your custom PHP — they run inside the App Safebox with the Qbix webserver. The query proxy, file proxy, behavioral anomaly detection, and 20+ mechanical triggers protect them from day one.</p>
+
+    <h3>For existing apps</h3>
+    <p>Move your PHP app to Safebox hosting. It runs in a gVisor sandbox with the three-box architecture protecting it. No code changes. The monitoring starts learning your app's normal behavior immediately. Within days, the baseline model is trained and the behavioral signals are active.</p>
+
+    <h3>For new apps</h3>
+    <p>Build with <a href="https://safebots.ai/safescript.html">SafeScript</a> — a formally verified subset of JavaScript that cannot perform I/O by grammar. The runtime is small enough to verify mathematically. Combined with the three-box architecture, new apps get both provable safety and runtime monitoring.</p>
+
+    <h3>The upstream PR flywheel</h3>
+    <p>Every vulnerability that Safebox detects and patches in an open-source framework becomes a public pull request. The PR includes the vulnerability class, the fix, and "Detected by Safebox monitoring" in the commit message. Each merged PR is a testimonial. Over time, the GitHub contribution history becomes a public portfolio: Safebox found 47 vulnerabilities across 12 PHP frameworks this quarter, all patched upstream.</p>
+  </section>
+
+  <!-- §9 comparison -->
+  <section id="comparison">
+    <h2>Safebox vs. traditional hosting</h2>
+
+    <div style="overflow-x:auto">
+    <table class="trigger-table">
+      <thead>
+        <tr>
+          <th></th>
+          <th>Traditional</th>
+          <th>Safebox Three-Box</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td style="color:var(--fg)">After RCE</td><td>Attacker has the database</td><td>Attacker has compute, no data</td></tr>
+        <tr><td style="color:var(--fg)">Detection</td><td>Days later (breach notification)</td><td>Milliseconds (proxy triggers)</td></tr>
+        <tr><td style="color:var(--fg)">Response</td><td>Manual incident response</td><td>Automatic: suspend → patch → deploy</td></tr>
+        <tr><td style="color:var(--fg)">Credentials</td><td>In .env on the same machine</td><td>On the Executor, behind bearer tokens</td></tr>
+        <tr><td style="color:var(--fg)">Monitoring</td><td>Application-level logs (attacker controls)</td><td>Proxy-level (separate VM, attacker can't reach)</td></tr>
+        <tr><td style="color:var(--fg)">Upstream fixes</td><td>Wait for vendor patch</td><td>AI-generated PR submitted same day</td></tr>
+        <tr><td style="color:var(--fg)">Data during attack</td><td>Exfiltrated</td><td>Suspended at the proxy</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <footer>
+    <p><a href="https://safebots.ai">safebots.ai</a> · <a href="https://github.com/Safebots">GitHub</a> · Greg Magarshak · © 2026</p>
+  </footer>
+
+</main>
+</div>
+
+<script>
+(function() {
+  var sections = document.querySelectorAll('section[id]');
+  var desktopLinks = document.querySelectorAll('#desktopToc a');
+  var mobileLinks = document.querySelectorAll('#mobileToc a');
+
+  function setActive() {
+    var scrollY = window.scrollY + 120;
+    var current = '';
+    sections.forEach(function(s) {
+      if (s.offsetTop <= scrollY) current = s.id;
+    });
+    desktopLinks.forEach(function(a) {
+      a.classList.toggle('active', a.getAttribute('href') === '#' + current);
+    });
+    mobileLinks.forEach(function(a) {
+      var isActive = a.getAttribute('href') === '#' + current;
+      a.classList.toggle('active', isActive);
+      if (isActive) {
+        var toc = document.getElementById('mobileToc');
+        var left = a.offsetLeft - toc.offsetWidth / 2 + a.offsetWidth / 2;
+        toc.scrollTo({ left: left, behavior: 'smooth' });
+      }
+    });
+  }
+
+  var ticking = false;
+  window.addEventListener('scroll', function() {
+    if (!ticking) {
+      requestAnimationFrame(function() { setActive(); ticking = false; });
+      ticking = true;
+    }
+  });
+  setActive();
+})();
+</script>
+<script type="module">import 'https://unpkg.com/@qbix/q/dist/metrics.min.js'; window.Metrics.init({ endpoint: "https://safebots.ai/metrics.php" });</script>
+</body>
+</html>

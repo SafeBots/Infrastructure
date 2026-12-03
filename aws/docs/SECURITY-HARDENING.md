@@ -1,5 +1,7 @@
 # Safebox AMI Security Hardening
 
+> **Historical: AWS-specific hardening.** The canonical cross-cloud hardening document is `docs/HARDENING-PLAN.md`, which covers all four clouds and includes fixes discovered after this document was written. This document remains accurate for AWS-specific details.
+
 > **Pre-release 1.0.0**: This document describes the security posture of the base AMI as built by `scripts/components/base/install-base.sh`. The previous version of this document described a hardening model that permitted SSH and AWS SSM Session Manager for "emergency access." That was wrong. This version describes the correct model — zero interactive access, ever.
 
 ---

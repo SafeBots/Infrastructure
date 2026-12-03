@@ -43,9 +43,9 @@ function assert(condition, msg) {
   if (!condition) throw new Error('Assertion failed: ' + msg);
 }
 
-function test(name, fn) {
+async function test(name, fn) {
   try {
-    fn();
+    await fn();
     console.log('✓ ' + name);
     passed++;
   } catch (err) {
@@ -73,14 +73,8 @@ function generateP256() {
 }
 
 function signClaim(claim, privateKeyDer) {
-  const canonical = ocpVerify.canonicalize({
-    ocp: claim.ocp,
-    iss: claim.iss,
-    sub: claim.sub,
-    stm: claim.stm,
-    nbf: claim.nbf,
-    exp: claim.exp,
-  });
+  const { sig, ...unsigned } = claim;
+    const canonical = ocpVerify.canonicalize({ ...unsigned, key: [...claim.key].sort() });
   return crypto.sign('sha256', Buffer.from(canonical), {
     key: privateKeyDer,
     format: 'der',
@@ -101,8 +95,8 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     exp: nowSec + 3600,
   };
   Object.assign(claim, overrides || {});
+  claim.key = [...keys];
   for (let i = 0; i < keys.length; i++) {
-    claim.key.push(keys[i]);
     claim.sig.push(signClaim(claim, privateKeys[i]));
   }
   return claim;
@@ -112,7 +106,8 @@ function makeClaim(stm, keys, privateKeys, overrides) {
 
 // 1. Governance round-trip: generate keypairs, write a governance registry,
 //    create an OCP claim, sign it, and verify using the governance trust set.
-test('1. Governance round-trip: keypair → OCP claim → sign → verify with governance trust set', function () {
+async function main() {
+await test('1. Governance round-trip: keypair → OCP claim → sign → verify with governance trust set', async function () {
   const kp1 = generateTestKeypair();
   const kp2 = generateTestKeypair();
 
@@ -158,7 +153,7 @@ test('1. Governance round-trip: keypair → OCP claim → sign → verify with g
   assert(threshold.n === 2, 'system threshold n should be 2');
 
   // Verify the claim against the governance trust set
-  const result = ocpVerify.verifyThreshold(claim, threshold.m, trusted);
+  const result = await ocpVerify.verifyThreshold(claim, threshold.m, trusted);
   assert(result.ok === true, 'verifyThreshold should pass: ' + JSON.stringify(result));
   assert(result.validSigners === 2, 'expected 2 valid signers, got ' + result.validSigners);
 });
@@ -166,7 +161,7 @@ test('1. Governance round-trip: keypair → OCP claim → sign → verify with g
 // 2. Secret derivation chain: the master is HKDF-SHA256 of the sealed seed
 //    (no attestation-derived key any more; see secret.js), then per-container
 //    keys are derived from the master. Verify determinism and independence.
-test('2. Secret derivation chain: sealed seed → deriveMaster → derivePerContainerKey → deterministic', function () {
+await test('2. Secret derivation chain: sealed seed → deriveMaster → derivePerContainerKey → deterministic', async function () {
   assert(secret.SEED_PATH === seedPath, 'secret.js must honour SAFEBOX_SYSTEM_SECRET under NODE_ENV=test');
 
   // Derive master from the seed twice — must be identical
@@ -209,7 +204,7 @@ test('2. Secret derivation chain: sealed seed → deriveMaster → derivePerCont
 
 // 3. Succession + ECIES: predecessor encrypts a secret to the successor's
 //    public key; successor decrypts and recovers the same bytes.
-test('3. Succession + ECIES: predecessor encrypts → successor decrypts → same bytes', function () {
+await test('3. Succession + ECIES: predecessor encrypts → successor decrypts → same bytes', async function () {
   const predecessor = generateP256();
   const successor = generateP256();
   const masterSecret = crypto.randomBytes(32);
@@ -239,7 +234,7 @@ test('3. Succession + ECIES: predecessor encrypts → successor decrypts → sam
 
 // 4. Shamir + succession recovery: split a master secret, reconstruct from
 //    threshold shares, verify it matches, use it for key derivation.
-test('4. Shamir + succession recovery: split → reconstruct → derivePerContainerKey → keys match', function () {
+await test('4. Shamir + succession recovery: split → reconstruct → derivePerContainerKey → keys match', async function () {
   const masterSecret = crypto.randomBytes(32);
 
   // Split into 5 shares with threshold 3
@@ -265,7 +260,7 @@ test('4. Shamir + succession recovery: split → reconstruct → derivePerContai
 });
 
 // 5. Delegation scope intersection and operation authorization.
-test('5. Delegation + OCP: scope intersection → isOperationAllowed', function () {
+await test('5. Delegation + OCP: scope intersection → isOperationAllowed', async function () {
   // Root scope (what the root delegator grants)
   const rootScope = {
     operations: ['LLM.chat', 'embed', 'read', 'write'],
@@ -320,7 +315,7 @@ test('5. Delegation + OCP: scope intersection → isOperationAllowed', function 
 
 // 6. Instance identity + attestation: init, issue an attestation claim,
 //    verify the claim's signature using ocpVerify's canonicalization.
-test('6. Instance identity + attestation: init → issueAttestationClaim → verify signature', function () {
+await test('6. Instance identity + attestation: init → issueAttestationClaim → verify signature', async function () {
   const identity = instanceIdentity.init();
   assert(typeof identity.publicKey === 'string', 'init must return publicKey');
   assert(typeof identity.publicKeyHash === 'string', 'init must return publicKeyHash');
@@ -367,7 +362,7 @@ test('6. Instance identity + attestation: init → issueAttestationClaim → ver
 
 // 7. Image distribution + verification: chunk a file, verify each chunk
 //    against its CID, verify the Merkle tree.
-test('7. Image distribution: chunk → verify chunks → verify Merkle tree', function () {
+await test('7. Image distribution: chunk → verify chunks → verify Merkle tree', async function () {
   // Create a 4 KiB test image
   const testImagePath = path.join(tmpDir, 'test-image.bin');
   const imageData = crypto.randomBytes(4 * 1024);
@@ -401,7 +396,7 @@ test('7. Image distribution: chunk → verify chunks → verify Merkle tree', fu
 
 // 8. HMAC auth round-trip: sign a request, verify it passes, then tamper
 //    with the body and verify it fails.
-test('8. HMAC auth round-trip: sign → verify → pass; tamper body → fail', function () {
+await test('8. HMAC auth round-trip: sign → verify → pass; tamper body → fail', async function () {
   const hmacSecret = crypto.randomBytes(32);
   const method = 'POST';
   const reqPath = '/api/containers/create';
@@ -459,3 +454,6 @@ testLoad().then(function () {
     process.exit(1);
   }
 });
+
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

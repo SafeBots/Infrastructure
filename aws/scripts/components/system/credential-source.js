@@ -126,7 +126,11 @@ function httpRequest(url, options) {
 // ── FileCredentialSource ─────────────────────────────────────────────────────
 // The existing behavior: read a key from a local file path.
 
-class FileCredentialSource {
+// Adapter pattern: Safebox.CredentialSource.<Provider>
+// PHP equivalent: Safebox_CredentialSource_File, etc.
+var Safebox = { CredentialSource: {} };
+
+Safebox.CredentialSource.File = class {
     constructor() {
         this.name = 'file';
         this.keysDir = process.env.SAFEBOX_SYSTEM_KEYS_DIR ||
@@ -164,7 +168,7 @@ class FileCredentialSource {
 // Talks to AWS Secrets Manager via HTTPS (uses the AWS SDK if available,
 // falls back to direct SigV4 if not).
 
-class AwsCredentialSource {
+Safebox.CredentialSource.Aws = class {
     constructor() {
         this.name = 'aws';
         this.region = AWS_REGION;
@@ -210,7 +214,7 @@ class AwsCredentialSource {
 // Uses the metadata server for identity — zero SDK dependencies.
 // Talks to Secret Manager API over HTTPS with an access token from IMDS.
 
-class GcpCredentialSource {
+Safebox.CredentialSource.Gcp = class {
     constructor() {
         this.name = 'gcp';
         this.project = GCP_PROJECT;
@@ -268,7 +272,7 @@ class GcpCredentialSource {
 // ── VaultCredentialSource ────────────────────────────────────────────────────
 // AppRole or Kubernetes auth. Talks to Vault over HTTPS — no SDK.
 
-class VaultCredentialSource {
+Safebox.CredentialSource.Vault = class {
     constructor() {
         this.name = 'vault';
         this.addr = VAULT_ADDR;
@@ -424,10 +428,10 @@ function resolveBackend() {
     }
     console.log('[credential-source] backend: ' + backend);
     switch (backend) {
-        case 'file': return new FileCredentialSource();
-        case 'aws': return new AwsCredentialSource();
-        case 'gcp': return new GcpCredentialSource();
-        case 'vault': return new VaultCredentialSource();
+        case 'file': return new Safebox.CredentialSource.File();
+        case 'aws': return new Safebox.CredentialSource.Aws();
+        case 'gcp': return new Safebox.CredentialSource.Gcp();
+        case 'vault': return new Safebox.CredentialSource.Vault();
         default: throw new Error('[credential-source] unknown backend: ' + backend);
     }
 }
@@ -475,11 +479,18 @@ function scheduleRefresh(name) {
 
 // ── Exports ──────────────────────────────────────────────────────────────────
 
+// Back-compat aliases
+var FileCredentialSource = Safebox.CredentialSource.File;
+var AwsCredentialSource = Safebox.CredentialSource.Aws;
+var GcpCredentialSource = Safebox.CredentialSource.Gcp;
+var VaultCredentialSource = Safebox.CredentialSource.Vault;
+
 module.exports = {
     get,
     source,
     scheduleRefresh,
-    // For testing
+    Safebox,
+    // Back-compat flat names
     FileCredentialSource,
     AwsCredentialSource,
     GcpCredentialSource,

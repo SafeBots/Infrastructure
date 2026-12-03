@@ -1,0 +1,8 @@
+# Safebox container gitconfig — read-only, baked into the container image.
+# All git clones from GitHub/GitLab are rewritten to go through the
+# Safecloud registry proxy, which checks commit hashes against the
+# Package Hash Registry before serving.
+[url "https://registry.safecloud.network/git/github.com/"]
+    insteadOf = https://github.com/
+[url "https://registry.safecloud.network/git/gitlab.com/"]
+    insteadOf = https://gitlab.com/

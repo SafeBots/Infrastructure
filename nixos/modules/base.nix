@@ -62,47 +62,21 @@
   users.users.dockremap = { isSystemUser = true; group = "dockremap"; };
   users.groups.dockremap = {};
 
-  # ---- nginx — TLS terminator only (Qbix webserver handles the rest) ------
-  # nginx's sole job: terminate TLS on 80/443 and proxy to the Qbix webserver
-  # on localhost. No fastcgi_pass, no php-fpm socket, no PHP config. All PHP
-  # execution, static file serving, WebSocket, access-controlled files
-  # (X-Accel-Redirect), and component cache (X-Cache-Tree) are handled by the
-  # Qbix webserver directly. This is what remains after removing php-fpm.
+  # ---- nginx — REMOVED (replaced by SNI proxy + per-container TLS) --------
+  # nginx on the host was an internet-facing RCE target for every HTTP/2 and
+  # TLS parser bug (CVE-2026-123633, CVE-2026-123007). It ran outside gVisor
+  # with access to the host kernel, the TPM, and the iptables rules.
   #
-  # Why keep nginx at all: battle-tested TLS (session resumption, OCSP stapling,
-  # Let's Encrypt via security.acme), sendfile() for large static assets, and
-  # the Autohost custom-domain cert management already wired to it.
-  services.nginx = {
-    enable = true;
-    recommendedTlsSettings = true;
-    recommendedGzipSettings = true;
-    recommendedOptimisation = true;
-    recommendedProxySettings = true;
-
-    # Default vhost: proxy everything to the Qbix webserver.
-    # Uses unix socket (faster than TCP loopback, no port allocation).
-    virtualHosts."_" = {
-      default = true;
-      locations."/" = {
-        proxyPass = if config.safebox.qbixWebserver.socketPath != null
-          then "http://unix:${config.safebox.qbixWebserver.socketPath}"
-          else "http://127.0.0.1:${toString config.safebox.qbixWebserver.port}";
-        proxyWebsockets = true;  # WebSocket upgrade passthrough
-        extraConfig = ''
-          proxy_set_header Host $host;
-          proxy_set_header X-Real-IP $remote_addr;
-          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Proto $scheme;
-        '';
-      };
-    };
-
-    # Autohost-managed custom-domain vhosts (TLS certs only — routing is in
-    # the Qbix webserver). Autohost writes cert configs here + reloads nginx.
-    appendHttpConfig = ''
-      include /etc/nginx/conf.d/auto/*.conf;
-    '';
-  };
+  # Replaced by the Qbix SNI proxy (vendor/qbix-proxy --sni-mode): a ~400-line
+  # TCP multiplexer that reads the SNI hostname from the TLS ClientHello, looks
+  # up the destination container, and splices the raw TCP stream. It never
+  # terminates TLS, never links OpenSSL, never holds a private key, and runs
+  # inside its own gVisor container.
+  #
+  # Each org container runs the Qbix webserver with its own TLS cert (ACME or
+  # injected by the Panel). TLS termination happens inside gVisor, so even a
+  # TLS parser bug is contained to one container.
+  services.nginx.enable = lib.mkForce false;
 
   # ---- Qbix PHP webserver (replaces php-fpm) ------------------------------
   # Fork-after-preload: 0ms bootstrap, shared-nothing (no state leaks),
@@ -112,9 +86,7 @@
   # Autohost target dirs + the app webroot exist in the base so paths are valid
   # before the first custom domain / app deploy.
   systemd.tmpfiles.rules = [
-    "d /etc/nginx/conf.d/auto 0750 nginx nginx -"
-    "d /etc/nginx/conf.d/auto-certs 0750 nginx nginx -"
-    "d /safebox/www 0750 nginx nginx -"
+    "d /safebox/www 0750 root root -"
     # Directory + permission structure ported from install-base.sh (the mkdir/
     # chmod block). NixOS creates most paths implicitly, but install-base.sh set
     # specific owners/modes these services rely on — carry them verbatim so the
@@ -124,8 +96,8 @@
     "d /opt/safebox/lib 0755 root root -"
     "d /opt/safebox/bin 0755 root root -"
     "d /srv/safebox/runtimes/system 0750 root root -"
-    "d /safebox/nginx/ssl 0710 nginx nginx -"     # 0710: nginx reads, others traverse-only
-    "d /safebox/mariadb/data 0700 mysql mysql -"  # 0700: DB data private to mysql
+    "d /etc/sni-proxy 0750 root root -"           # SNI proxy route table
+    "d /safebox/mariadb/data 0700 mysql mysql -"   # 0700: DB data private to mysql
   ];
 
   # ---- PHP-FPM — REMOVED (replaced by the Qbix webserver) ----------------
@@ -150,9 +122,37 @@
     enable = true;
     package = pkgs.mariadb;
     # Root has no network login; local socket auth only (no password file to
-    # manage, no orphaned secret). App DB users are provisioned by the app
-    # deploy, not baked into the measured base.
+    # manage, no orphaned secret).
     ensureDatabases = [ "safebox" ];
+
+    # ---- Least-privilege DB users ──────────────────────────────────────────
+    # Two users per Safebox:
+    #   safebox_app   — used by the Qbix webserver (PHP). Can only
+    #                   SELECT/INSERT/UPDATE/DELETE on the safebox database.
+    #                   Cannot DROP tables, ALTER schema, GRANT privileges,
+    #                   CREATE/DROP databases, or access other databases.
+    #                   This is what a compromised PHP request gets.
+    #
+    #   safebox_admin — used by the system service (Node.js) for migrations,
+    #                   schema changes, and administrative operations. Full
+    #                   privileges on the safebox database only.
+    #
+    # Both use Unix socket auth (no passwords to manage or leak).
+    ensureUsers = [
+      {
+        name = "safebox_app";
+        ensurePermissions = {
+          "safebox.*" = "SELECT, INSERT, UPDATE, DELETE, INDEX, LOCK TABLES";
+        };
+      }
+      {
+        name = "safebox_admin";
+        ensurePermissions = {
+          "safebox.*" = "ALL PRIVILEGES";
+        };
+      }
+    ];
+
     settings.mysqld = {
       datadir = "/safebox/mariadb/data";
       innodb_file_per_table = 1;

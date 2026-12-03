@@ -1,0 +1,25 @@
+# AppArmor profile for /var/safecloud/packages/
+#
+# Only the safecloud wrapper processes (UID 900) can write to the packages
+# directory. The application process (UID 1000) can read from it but not
+# write. This prevents application code from modifying installed packages
+# or injecting code into node_modules/vendor.
+#
+# Load with: apparmor_parser -r /etc/apparmor.d/safecloud-packages
+
+#include <tunables/global>
+
+profile safecloud-packages /var/safecloud/packages/** {
+  #include <abstractions/base>
+
+  # Read access for everyone
+  /var/safecloud/packages/** r,
+
+  # Write access only for safecloud UID (the wrapper processes)
+  owner /var/safecloud/packages/** w,
+  owner /var/safecloud/packages/** k,
+
+  # Deny execution from this directory for safety —
+  # node_modules/.bin/ scripts need to be invoked through the wrapper
+  deny /var/safecloud/packages/** mx,
+}

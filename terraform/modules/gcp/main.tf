@@ -12,7 +12,7 @@ variable "project"     { type = string }
 variable "region"      { type = string  default = "us-central1" }
 variable "zone"        { type = string  default = "us-central1-a" }
 variable "image"       { type = string  description = "Safebox NixOS GCE image (from nix build .#gce)" }
-variable "machine_type"{ type = string  default = "n2d-standard-4" } # AMD, SEV-SNP capable
+variable "machine_type"{ type = string  default = "c3d-standard-4" } # Current AMD SEV-SNP family
 variable "data_disk_gb"{ type = number  default = 200 }
 
 provider "google" { project = var.project  region = var.region  zone = var.zone }
@@ -49,11 +49,51 @@ resource "google_compute_instance" "safebox" {
   }
 
   network_interface {
-    network = "default"
-    access_config {}               # egress; the box is a full networked VM
+    network    = google_compute_network.safebox.id
+    subnetwork = google_compute_subnetwork.safebox.id
+    access_config {}
   }
 
   # No SSH keys added — Bug-5 zero-shell invariant.
+  tags = ["safebox"]
+}
+
+# Dedicated VPC — no default network rules.
+resource "google_compute_network" "safebox" {
+  name                    = "safebox-net"
+  auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "safebox" {
+  name          = "safebox-subnet"
+  ip_cidr_range = "10.0.0.0/24"
+  region        = var.region
+  network       = google_compute_network.safebox.id
+}
+
+# Firewall: HTTPS + attestation challenge only. No SSH.
+resource "google_compute_firewall" "safebox_ingress" {
+  name    = "safebox-allow-https"
+  network = google_compute_network.safebox.id
+
+  allow {
+    protocol = "tcp"
+    ports    = ["443", "8443"]   # HTTPS + attestation challenge
+  }
+
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["safebox"]
+}
+
+resource "google_compute_firewall" "safebox_deny_all" {
+  name     = "safebox-deny-all"
+  network  = google_compute_network.safebox.id
+  priority = 65534
+
+  deny { protocol = "all" }
+
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["safebox"]
 }
 
 output "instance_name" { value = google_compute_instance.safebox.name }

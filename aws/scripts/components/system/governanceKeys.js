@@ -1,9 +1,10 @@
 // /opt/safebox/system/governanceKeys.js
 //
 // Manages the trusted governance key registry. Governance keys are identified
-// by data:key/ URIs (supporting both ES256 and ML-DSA-65):
+// by data:key/ URIs (supporting ES256, ML-DSA-65, and SLH-DSA-SHAKE-256f):
 //   - data:key/es256;base64,<SPKI-DER>
 //   - data:key/ml-dsa-65;base64,<raw-1952-byte-pk>
+//   - data:key/slh-dsa-shake-256f;base64,<raw-64-byte-pk>
 //
 // All OCP claims from the Safebox layer must be verified against this registry
 // before the system acts on them.
@@ -22,7 +23,7 @@
 //
 // Identity deduplication: each key entry may carry an 'identity' field.
 // When present, multiple keys with the same identity value belong to the
-// same signer (e.g. an ES256 key and an ML-DSA-65 key for the same person).
+// same signer (e.g. an ES256 key, an ML-DSA-65 key, and an SLH-DSA key for the same person).
 // verifyThreshold counts distinct identities, not distinct keys, so a
 // single signer with both key types counts once toward the M-of-N threshold.
 //
@@ -90,6 +91,7 @@ function validateRegistry(obj) {
         throw new Error('governance-keys.json must define a "system" threshold with numeric "m"');
     }
 
+    const seen = new Set();
     for (const [label, entry] of Object.entries(obj.keys)) {
         if (!entry || typeof entry !== 'object') {
             throw new Error(`key "${label}" must be an object`);
@@ -97,6 +99,8 @@ function validateRegistry(obj) {
         if (typeof entry.publicKey !== 'string' || entry.publicKey.length === 0) {
             throw new Error(`key "${label}" must have a non-empty publicKey`);
         }
+        if (seen.has(entry.publicKey)) throw new Error('duplicate governance key');
+        seen.add(entry.publicKey);
         if (!Array.isArray(entry.roles)) {
             throw new Error(`key "${label}" must have a roles array`);
         }
@@ -116,10 +120,10 @@ function validateRegistry(obj) {
         if (!thresh || typeof thresh !== 'object') {
             throw new Error(`threshold "${op}" must be an object`);
         }
-        if (typeof thresh.m !== 'number' || thresh.m < 1) {
+        if (!Number.isSafeInteger(thresh.m) || thresh.m < 1) {
             throw new Error(`threshold "${op}" must have m >= 1`);
         }
-        if (typeof thresh.n !== 'number' || thresh.n < thresh.m) {
+        if (!Number.isSafeInteger(thresh.n) || thresh.n < thresh.m) {
             throw new Error(`threshold "${op}" must have n >= m`);
         }
     }
@@ -284,7 +288,7 @@ function applyRotation(rotationClaim) {
         }
         next.keys[stm.label] = {
             publicKey: stm.publicKey,
-            identity: stm.identity || null,
+            ...(stm.identity ? { identity: stm.identity } : {}),
             roles: stm.roles,
             addedBy: rotationClaim.iss || 'governance',
             addedAt: new Date().toISOString(),
@@ -304,6 +308,8 @@ function applyRotation(rotationClaim) {
     if (!next.thresholds['manifest/approve']) {
         next.thresholds['manifest/approve'] = { m: 2, n: 3 };
     }
+
+    try { validateRegistry(next); } catch (e) { return { ok: false, code: 'INVALID_REGISTRY', message: e.message }; }
 
     // Atomic write: write to a temp file in the same directory, then rename
     const dir = path.dirname(KEYS_PATH);

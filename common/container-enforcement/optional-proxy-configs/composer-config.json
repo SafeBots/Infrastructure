@@ -1,0 +1,13 @@
+{
+    "_comment": "Safebox container composer config — read-only, baked into the container image. All Composer requests go through the Safecloud registry proxy.",
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://registry.safecloud.network/composer/"
+        }
+    ],
+    "config": {
+        "secure-http": true,
+        "disable-tls": false
+    }
+}

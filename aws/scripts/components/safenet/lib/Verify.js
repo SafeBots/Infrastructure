@@ -570,6 +570,7 @@ Verify.safeboxAttestation = async function safeboxAttestation(claim, opts) {
 
   return {
     valid: true,
+    hardwareVerified: false, // identity signature only, not a quote verification
     errors: [],
     safeboxUri: claim.iss,
     pcr0: stm.pcr0,
@@ -1014,6 +1015,24 @@ Verify.boxAttestation = async function boxAttestation(claim, opts) {
     return { ok: false, errors: baseResult.errors };
   }
 
+  // A self-signed identity or announce is not hardware evidence. Only a
+  // relying-party-configured adapter may establish hardware trust. It must
+  // verify vendor chains, challenge freshness, measurement blessing, and the
+  // binding between the evidence and this claim's key/identity.
+  if (typeof opts.verifyHardware !== 'function' || typeof opts.challenge !== 'string' || !opts.challenge) {
+    return { ok: false, errors: ['Trusted hardware verifier and fresh challenge required'] };
+  }
+  let hardware;
+  try { hardware = await opts.verifyHardware(claim, opts.challenge); }
+  catch (_) { return { ok: false, errors: ['Hardware verification failed'] }; }
+  if (!hardware || hardware.ok !== true) return { ok: false, errors: ['Hardware verification failed'] };
+  // Hardware adapters must authenticate the mapping to the advertised image;
+  // a claim's self-reported confidential field is not hardware evidence.
+  const claimedImage = stm.imageRootHash || stm.imageHash || baseResult.imageHash;
+  if (!hardware.imageHash || hardware.imageHash !== claimedImage || !hardware.measurementId) {
+    return { ok: false, errors: ['Hardware verifier did not authenticate the advertised image'] };
+  }
+
   // ---- 2. Freshness check ----
 
   const issuedAt = stm.issuedAt || (claim.nbf ? Date.parse(claim.nbf) / 1000 : null);
@@ -1037,7 +1056,7 @@ Verify.boxAttestation = async function boxAttestation(claim, opts) {
   // ---- 3. Confidential computing requirement ----
 
   if (opts.requireConfidential) {
-    if (!stm.confidential || !stm.confidential.type) {
+    if (hardware.confidential !== true) {
       errors.push('Confidential computing evidence required but not present');
     }
   }
@@ -1093,7 +1112,7 @@ Verify.boxAttestation = async function boxAttestation(claim, opts) {
           imageHash: imageHash,
           // GitReceiver maps image hashes back to git commits via
           // the publication claims it processes
-          verified: true
+          verified: false // no verified git-to-image mapping was performed
         };
       } catch (_) {
         // Non-fatal
@@ -1151,7 +1170,7 @@ Verify.boxAttestation = async function boxAttestation(claim, opts) {
     }
 
     if (policy.requireConfidential) {
-      if (!stm.confidential || !stm.confidential.type) {
+      if (hardware.confidential !== true) {
         grantDecision.release = false;
         grantDecision.reasons.push('Grant requires confidential computing');
       }
@@ -1173,6 +1192,9 @@ Verify.boxAttestation = async function boxAttestation(claim, opts) {
 
   return {
     ok: true,
+    hardwareVerified: true,
+    measurementId: hardware.measurementId,
+    hardwareRoot: hardware.root,
     errors: [],
     safeboxId: stm.safeboxId || baseResult.safeboxId || baseResult.safeboxUri,
     boxPubkey: stm.boxPubkey || null,

@@ -1,6 +1,6 @@
 # Wan-Video Runner
 
-**Video generation service for the Wan 2.1 model family — text-to-video, image-to-video, keyframe interpolation, video-to-video, and controllable generation.**
+**Video generation service for the Wan 2.2 model family — text-to-video, image-to-video, speech-to-video, animate, camera control, inpainting, and controllable generation.**
 
 Serves multiple protocol endpoints under `/v1/video/`. Loads model weights from `/srv/safebox/models/<manifestHash>/` (populated by the system component's `/models/install` endpoint — see [`MODELS-PROTOCOL.md`](../../aws/docs/MODELS-PROTOCOL.md)).
 
@@ -8,9 +8,9 @@ Serves multiple protocol endpoints under `/v1/video/`. Loads model weights from 
 
 ## Status
 
-**Spec + skeleton, not yet runnable.** This README and the Dockerfile establish the runner's contract; the actual inference loop (`runner.py`) is a stub pending integration of the [Diffusers](https://huggingface.co/docs/diffusers/main/en/api/pipelines/wan) Wan 2.1 pipelines. Production deployment requires:
+**Spec + skeleton, not yet runnable.** This README and the Dockerfile establish the runner's contract; the actual inference loop (`runner.py`) is a stub pending integration of the [Diffusers](https://huggingface.co/docs/diffusers/main/en/api/pipelines/wan) Wan 2.2 pipelines. Production deployment requires:
 
-1. The model weights to be installed via `POST /models/install` against a published Wan 2.1 manifest (checkpoints available from [Wan-AI on HuggingFace](https://huggingface.co/Wan-AI))
+1. The model weights to be installed via `POST /models/install` against a published Wan 2.2 manifest (checkpoints available from [Wan-Video on HuggingFace](https://huggingface.co/Wan-Video) or [ComfyUI repackaged](https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged))
 2. The runner container to be built from this directory and started by the system component's test/serve infrastructure
 
 The stable-audio-3 runner in the sibling directory is the closest skeleton example. This runner follows the same pattern.
@@ -19,15 +19,20 @@ The stable-audio-3 runner in the sibling directory is the closest skeleton examp
 
 ## What it does
 
-Wan 2.1 is the current open-source quality leader for video generation (VBench 2026). It ships as two sizes — 14B (full pipeline set) and 1.3B (text-to-video and VACE only) — both Apache 2.0.
+Wan 2.2 uses a Mixture-of-Experts architecture with two 14B experts (high-noise for structure, low-noise for detail), ~27B total but only 14B active per step. 65.6% more image training data and 83.2% more video data than Wan 2.1. Apache 2.0. Also ships a dense 5B variant (TI2V-5B) for consumer GPUs.
 
 ### Pipelines
 
-| Pipeline | Endpoint | 14B | 1.3B | Description |
-|----------|----------|-----|------|-------------|
-| Text-to-Video | `/v1/video/generate` | Yes | Yes | Prompt → video, up to 1080p ~10s |
-| Image-to-Video | `/v1/video/animate` | Yes | — | Single image → animated video, up to 720p |
-| First-Last-Frame | `/v1/video/interpolate` | Yes | — | Two keyframes → interpolated video between them |
+| Pipeline | Endpoint | A14B | 5B | Description |
+|----------|----------|------|-----|-------------|
+| Text-to-Video | `/v1/video/generate` | Yes | Yes | Prompt → video, 720p 24fps |
+| Image-to-Video | `/v1/video/animate` | Yes | Yes | Single image → animated video |
+| Speech-to-Video | `/v1/video/speech` | Yes | — | Audio-driven generation via wav2vec2 |
+| Animate | `/v1/video/character` | Yes | — | Character animation from reference image |
+| Camera Control | `/v1/video/camera` | Yes | — | Dolly, pan, crane, handheld camera moves |
+| Control | `/v1/video/control` | Yes | Yes | Depth, pose, sketch, flow-guided generation |
+| Inpaint | `/v1/video/inpaint` | Yes | Yes | Video inpainting and first/last-frame fill |
+| VACE | `/v1/video/vace` | Yes | — | Unified controllable editing |
 | Video-to-Video | `/v1/video/restyle` | Yes | — | Source video + prompt → restyled output |
 | VACE Control | `/v1/video/control` | Yes | Yes | Controllable generation with depth, pose, sketch, flow, scribble, inpaint, outpaint, reference-image |
 

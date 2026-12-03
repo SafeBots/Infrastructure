@@ -1,3 +1,5 @@
+> **Historical decision document.** The ZFS + Docker + MariaDB decisions described here are still current. The surrounding platform assumptions (Amazon Linux) changed in the May 2026 hardening pass.
+
 # Safebox: ZFS + Docker + MariaDB Architecture
 
 **Decision Document: Storage, Containerization, and Database Strategy**

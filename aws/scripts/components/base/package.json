@@ -3,7 +3,7 @@
     "version":      "1.0.0",
     "description":  "Base npm packages for the Safebox AMI runtime — document generation, image processing, archival, email, data transformation. Locked via package-lock.json with integrity hashes verified at install time by `npm ci --ignore-scripts`.",
     "private":      true,
-    "license":      "Apache-2.0",
+    "license":      "SEE LICENSE IN ../../../../LICENSE",
     "engines": {
         "node": ">=20.18.0 <21.0.0",
         "npm":  ">=10.8.0 <11.0.0"

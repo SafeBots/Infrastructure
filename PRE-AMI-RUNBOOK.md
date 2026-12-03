@@ -1,3 +1,5 @@
+> **Historical pre-hardening runbook.** This was the provisioning procedure before the May 2026 hardening pass. SSH references are for the provisioning process itself, which no longer applies. See `docs/HARDENING-PLAN.md` for the current build and verification process.
+
 # Pre-AMI runbook
 
 Everything reachable in CI is green (`tests/run-all.sh` — 29 suites). This is the

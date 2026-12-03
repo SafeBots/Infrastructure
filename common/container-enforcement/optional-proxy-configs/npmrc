@@ -1,0 +1,18 @@
+# Safebox container .npmrc — read-only, baked into the container image.
+# All npm requests go through the Safecloud registry proxy, which checks
+# the Package Hash Registry (M-of-N auditor signatures) before proxying
+# to the upstream registry. Unverified packages return HTTP 403.
+#
+# This file is on the read-only root filesystem. Application code cannot
+# change it. Setting --registry on the command line is blocked by the
+# npm wrapper at /usr/local/bin/npm.
+registry=https://registry.safecloud.network/npm/
+
+# Disable update notifications (the container is sealed)
+update-notifier=false
+
+# Disable npm audit (the registry proxy handles verification)
+audit=false
+
+# Disable fund messages
+fund=false

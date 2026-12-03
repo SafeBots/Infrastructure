@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end attestation chain test — real Ed25519, no hardware required.
 # Exercises: measure record -> M-of-N bless -> combine -> verify.
-# The hardware-quote step is gated by _hardware_verified (set by the per-cloud
-# validator against a real cert chain); this test sets it to exercise the
-# software trust-decision logic. On real hardware, omit that and run the
-# per-cloud validator first.
+# Synthetic fixture mode only; production takes raw hardware evidence and
+# independently supplied nonce/key, trusted policy and signed revocation feeds.
 #
 # Requires: pynacl  (pip install pynacl --break-system-packages)
 set -euo pipefail
@@ -48,17 +46,20 @@ json.dump({"revoked":[mid]},open(f"{W}/rev.json","w"))
 PY
 
 chk "KOSHER: hw-verified + M=2 trusted fresh signers" \
-  "{ python3 $V --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'KOSHER ✅'"
+  "{ python3 $V --test-fixture --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'TEST FIXTURE ONLY: auditor PKI passed'"
 chk "NOT KOSHER: only 1 trusted auditor, requires M=2" \
-  "{ python3 $V --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol1.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
+  "{ python3 $V --test-fixture --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol1.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
 chk "NOT KOSHER: tampered measurement" \
-  "{ python3 $V --attestation $W/att-bad.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
+  "{ python3 $V --test-fixture --attestation $W/att-bad.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
 chk "NOT KOSHER: revoked measurement" \
-  "{ python3 $V --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json --revocation-feed $W/rev.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
+  "{ python3 $V --test-fixture --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json --revocation-feed $W/rev.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
 chk "FAIL-CLOSED: requested revocation feed missing must refuse" \
-  "{ python3 $V --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json --revocation-feed $W/does-not-exist.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
+  "{ python3 $V --test-fixture --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json --revocation-feed $W/does-not-exist.json 2>&1 || true; } | grep -q 'NOT KOSHER'"
 chk "REFUSE: bare doc without _hardware_verified" \
-  "python3 -c \"import json;a=json.load(open('$W/att.json'));a.pop('_hardware_verified');json.dump(a,open('$W/att-nohw.json','w'))\"; { python3 $V --attestation $W/att-nohw.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'has not passed hardware-root'"
+  "python3 -c \"import json;a=json.load(open('$W/att.json'));a.pop('_hardware_verified');json.dump(a,open('$W/att-nohw.json','w'))\"; { python3 $V --test-fixture --attestation $W/att-nohw.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'has not passed hardware-root'"
+
+chk "REFUSE: synthetic record cannot certify production" \
+  "{ python3 $V --attestation $W/att.json --approved-entry $W/entry.json --trust-policy $W/pol2.json 2>&1 || true; } | grep -q 'production requires raw quote'"
 
 echo ""; echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

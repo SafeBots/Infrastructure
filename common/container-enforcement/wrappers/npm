@@ -1,0 +1,30 @@
+#!/bin/bash
+# /usr/local/bin/npm — Safebox wrapper.
+# Real binary at /usr/local/lib/safecloud/real/npm
+#
+# Verifies the lock file hash against the Package Hash Registry (M-of-N
+# auditor signatures) before invoking the real npm. The wrapper does not
+# constrain which registry npm fetches from — the lock file pins every
+# dependency with exact versions and integrity hashes, so the source
+# is irrelevant. What matters is that the lock file itself is auditor-approved.
+set -euo pipefail
+
+case "${1:-}" in
+  install|ci|i|add)
+    if [ -f package-lock.json ]; then
+      HASH=$(sha256sum package-lock.json | cut -d' ' -f1)
+      if ! /usr/local/bin/safecloud registry verify-hash "$HASH" --quiet; then
+        echo "ERROR: package-lock.json hash ($HASH) is not verified in the registry."
+        echo "Run 'safecloud registry status' or contact your auditors."
+        exit 1
+      fi
+    else
+      echo "ERROR: package-lock.json not found. Create one with 'npm install' in dev mode first."
+      exit 1
+    fi
+    exec /usr/local/lib/safecloud/real/npm "$@" --ignore-scripts
+    ;;
+  *)
+    exec /usr/local/lib/safecloud/real/npm "$@"
+    ;;
+esac

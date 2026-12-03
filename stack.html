@@ -1,0 +1,431 @@
+<title>Safebox Technology Stack</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Every technology in a Safebox — what it does, what it eliminates, and how the layers fit together. From AMD silicon to the U compiler.">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Safebox — technology stack">
+<meta property="og:description" content="Every technology in a Safebox — what it does, what it eliminates, and how the layers fit together.">
+<meta property="og:image" content="https://safebots.ai/img/safebots/safebots.jpg">
+<meta property="og:url" content="https://safebots.ai/stack.html">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Safebox — technology stack">
+<meta name="twitter:description" content="Every technology in a Safebox — what it does, what it eliminates, and how the layers fit together.">
+<meta name="twitter:image" content="https://safebots.ai/img/safebots/safebots.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,500&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;overflow-x:hidden;max-width:100vw}
+body{
+  margin:0;background:#15120c;color:#e9e2d2;
+  font-family:"Newsreader",Georgia,serif;font-size:18px;line-height:1.64;
+  background-image:radial-gradient(ellipse 90% 42% at 50% -6%,rgba(220,166,63,.08),transparent 66%);
+  background-repeat:no-repeat;
+  overflow-x:hidden;max-width:100vw;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:0;
+}
+a{color:#dca63f;text-decoration:none;border-bottom:1px solid rgba(220,166,63,.3)}
+a:hover{color:#f0c979;border-bottom-color:#f0c979}
+strong{color:#e9e2d2;font-weight:600}
+em{color:#e9e2d2}
+
+/* layout: sidebar TOC on desktop, stacked on mobile */
+.page{display:flex;max-width:1100px;margin:0 auto;gap:0}
+.sidebar{display:none}
+.main{flex:1;min-width:0;max-width:800px;margin:0 auto}
+
+@media(min-width:860px){
+  .page{gap:40px}
+  .sidebar{display:block;width:220px;flex-shrink:0;position:relative}
+  .sidebar nav{position:sticky;top:28px;max-height:calc(100vh - 56px);overflow-y:auto;padding:0 0 24px}
+  .sidebar .toc-label{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#9a8f78;margin:0 0 14px;font-weight:500}
+  .sidebar ol{margin:0;padding:0;list-style:none}
+  .sidebar li{margin:0 0 2px}
+  .sidebar li a{display:block;font-size:13.5px;line-height:1.35;color:#9a8f78;padding:4px 0 4px 14px;border-left:2px solid transparent;border-bottom:none;transition:color .15s,border-color .15s}
+  .sidebar li a:hover{color:#e9e2d2}
+  .sidebar li a.active{color:#dca63f;border-left-color:#dca63f}
+}
+
+/* mobile TOC: horizontal sticky strip */
+.mobile-toc{display:block;position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:#15120c;border-bottom:1px solid #2a2418;padding:10px 0;margin:0 0 10px;overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.mobile-toc::-webkit-scrollbar{display:none}
+.mobile-toc a{display:inline-block;font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9a8f78;padding:4px 12px;border-bottom:2px solid transparent;white-space:nowrap;transition:color .15s,border-color .15s}
+.mobile-toc a:hover{color:#e9e2d2}
+.mobile-toc a.active{color:#dca63f;border-bottom-color:#dca63f}
+@media(min-width:860px){.mobile-toc{display:none}}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:#15120c}
+
+/* header */
+header{padding:60px 0 12px}
+.eyebrow{font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:#c9805c;margin:0 0 18px}
+h1{font-size:clamp(32px,6vw,56px);line-height:1.04;font-weight:700;letter-spacing:-.03em;margin:0 0 18px}
+h1 em{font-style:italic;color:#dca63f}
+.lede{font-size:clamp(17px,2.4vw,21px);color:#b3a888;max-width:60ch;margin:0 0 6px}
+.lede em{color:#e9e2d2;font-style:italic}
+
+/* sections */
+main{padding:10px 0 60px}
+section{scroll-margin-top:60px}
+.kick{font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:#c9805c;margin:52px 0 6px}
+h2{font-size:clamp(24px,4vw,34px);line-height:1.1;font-weight:600;letter-spacing:-.02em;margin:4px 0 14px}
+h2 em{font-style:italic;color:#dca63f}
+h3{font-size:20px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+p{margin:0 0 16px}
+
+/* tech cards */
+.tech{background:#1c1811;border:1px solid #342c20;border-radius:4px;padding:22px 24px;margin:18px 0}
+.tech .badge{display:inline-block;font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;padding:2px 8px;border-radius:3px;margin:0 8px 6px 0;line-height:1.6}
+.tech .badge.ours{background:rgba(220,166,63,.15);color:#dca63f}
+.tech .badge.ext{background:rgba(154,143,120,.15);color:#9a8f78}
+.tech h3{margin:4px 0 2px}
+.tech h3 em{color:#dca63f;font-style:italic}
+.tech .role{font-size:14.5px;color:#9a8f78;font-style:italic;margin:0 0 12px}
+.tech p:last-child{margin-bottom:0}
+.tech .eliminates{font-family:"IBM Plex Mono",monospace;font-size:12px;color:#c9805c;margin:10px 0 0}
+.tech .eliminates span{color:#e9e2d2;font-weight:400;font-family:"Newsreader",serif;font-size:14.5px}
+
+/* layer diagram */
+.layer-diagram{margin:36px 0;overflow-x:auto}
+figure{margin:36px 0 8px}
+figcaption{font-family:"IBM Plex Mono",monospace;font-size:11.5px;color:#9a8f78;text-align:center;margin-top:14px;line-height:1.5}
+svg{width:100%;height:auto;display:block}
+
+/* callout */
+.callout{border-left:2px solid #dca63f;padding:2px 0 2px 22px;margin:28px 0;font-size:clamp(18px,2.4vw,22px);line-height:1.48}
+
+/* footer */
+footer{border-top:1px solid #2a2418;padding:28px 0;font-family:"IBM Plex Mono",monospace;font-size:11.5px;color:#9a8f78;text-align:center;letter-spacing:.06em}
+footer a{color:#9a8f78;border-bottom-color:rgba(154,143,120,.3)}
+footer a:hover{color:#dca63f}
+</style>
+
+<div class="page">
+
+<aside class="sidebar">
+<nav>
+<div class="toc-label">Stack</div>
+<ol>
+<li><a href="#overview">Overview</a></li>
+<li><a href="#hardware">Hardware</a></li>
+<li><a href="#os">Operating System</a></li>
+<li><a href="#containers">Containers</a></li>
+<li><a href="#server">Server</a></li>
+<li><a href="#application">Application</a></li>
+<li><a href="#language">Language</a></li>
+<li><a href="#together">How They Fit</a></li>
+</ol>
+</nav>
+</aside>
+
+<div class="main">
+
+<nav class="mobile-toc" id="mobile-toc">
+<a href="#overview">Overview</a>
+<a href="#hardware">Hardware</a>
+<a href="#os">OS</a>
+<a href="#containers">Containers</a>
+<a href="#server">Server</a>
+<a href="#application">Application</a>
+<a href="#language">Language</a>
+<a href="#together">Together</a>
+</nav>
+
+<header>
+<div class="eyebrow">Safebox Infrastructure</div>
+<h1>The <em>technology stack</em></h1>
+<p class="lede">Every technology in a Safebox — what it does, what it eliminates, and how the layers compose into a system where <em>no single bug is enough</em>.</p>
+</header>
+
+<main>
+
+<!-- ═══════ OVERVIEW ═══════ -->
+<section id="overview">
+<div class="kick">00 — Principle</div>
+<h2>Defense in <em>depth</em></h2>
+<p>A Safebox is a sealed compute environment built on one idea: remove everything you can, confine everything you can't, and make the confinement auditable by machine. The stack has six layers. At the bottom, AMD silicon encrypts memory so the cloud provider can't read it. At the top, the U compiler proves that a module can't touch the network. In between: a minimal OS with an immutable filesystem, containers that run inside a userspace kernel, a server layer built entirely from Qbix code, and an application runtime where user-submitted logic runs in a computational sandbox. Each layer assumes the one above it might be compromised.</p>
+
+<div class="callout">The pitch isn't "our code has no bugs." It's that the architecture means no single bug is enough — it takes simultaneous failures across multiple independent layers to reach anything worth stealing.</div>
+</section>
+
+<!-- ═══════ HARDWARE ═══════ -->
+<section id="hardware">
+<div class="kick">01 — Hardware Layer</div>
+<h2>Silicon <em>roots of trust</em></h2>
+<p>Everything starts with the CPU. The hardware provides two things nothing else can: encrypted memory that the hypervisor can't read, and an attestation report signed by a key burned into the chip at the factory. Without these, a sealed server is just a promise. With them, a remote verifier can confirm exactly what booted.</p>
+
+<div class="tech">
+<span class="badge ext">AMD / Third-party</span>
+<h3>AMD SEV-SNP</h3>
+<div class="role">Hardware memory encryption + remote attestation</div>
+<p>Secure Encrypted Virtualization with Secure Nested Paging. The AMD Secure Processor encrypts every page of VM memory with a key the hypervisor never holds. The SNP extension adds integrity protection — the hypervisor can't replay, remap, or corrupt memory pages. Available on AWS (m6a), GCP (C3D), Azure (DCasv5), and OCI (E5).</p>
+<p>The attestation report is a signed document from the AMD Secure Processor proving: this VM is running SEV-SNP, here are the launch measurements (what booted), and here is the chip's identity (VCEK → ASK → ARK certificate chain back to AMD's root). A remote party can verify this without trusting the cloud provider.</p>
+<div class="eliminates">Eliminates: <span>cloud-provider snooping, hypervisor memory inspection, cold-boot attacks, memory replay/remap attacks</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ext">AWS / Third-party</span>
+<h3>NitroTPM</h3>
+<div class="role">Platform Configuration Registers for boot measurement</div>
+<p>AWS Nitro's TPM-compatible interface stores PCR measurements of everything that loaded during boot — the bootloader, kernel, initrd, kernel command line. These measurements feed into the attestation quote. If anyone modifies the boot chain, the PCRs change and the attestation fails. On non-AWS clouds, SEV-SNP's own launch measurement serves the same role.</p>
+<div class="eliminates">Eliminates: <span>boot-chain tampering, kernel substitution, initrd injection</span></div>
+</div>
+</section>
+
+<!-- ═══════ OS ═══════ -->
+<section id="os">
+<div class="kick">02 — Operating System</div>
+<h2>Minimal <em>Ubuntu, sealed</em></h2>
+<p>The OS is Ubuntu 24.04 LTS, stripped to the minimum needed to run containers. 47 packages are explicitly forbidden — every cloud agent, every remote access tool, every shell escape hatch. After build, the package manager itself is removed. The filesystem is protected by dm-verity so not a single byte can change at runtime without detection.</p>
+
+<div class="tech">
+<span class="badge ext">Canonical / Third-party</span>
+<h3>Ubuntu 24.04 LTS</h3>
+<div class="role">Minimal base operating system</div>
+<p>Version-pinned packages. 47 FORBIDDEN packages asserted absent at seal time: SSM Agent, WALinuxAgent, google-guest-agent, EC2 Instance Connect, OS Login, Azure Arc, OCI agent, cloud-init, all serial consoles (ttyS0-3, hvc0, ttyAMA0), emergency/rescue shells. After build: apt and dpkg are purged. No package manager in production. No way to install anything at runtime.</p>
+<div class="eliminates">Eliminates: <span>cloud-agent backdoors, remote package installation, runtime software modification</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ext">Linux kernel / Third-party</span>
+<h3>dm-verity</h3>
+<div class="role">Immutable root filesystem verification</div>
+<p>A Merkle tree computed over every 4KB block of the root filesystem. The root hash is embedded in the kernel command line and measured into the PCRs at boot. Any read of a corrupted or modified block fails with an I/O error — the kernel refuses to serve tampered data. The root hash chains to the attestation quote: verifiers confirm the filesystem is exactly what the auditors blessed.</p>
+<div class="eliminates">Eliminates: <span>rootkit persistence, filesystem tampering, binary substitution after boot</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ext">Linux kernel / Third-party</span>
+<h3>iptables / nftables</h3>
+<div class="role">Network isolation — zero egress from containers</div>
+<p>Containers cannot reach the internet. iptables rules allow only one destination: the Executor Safebox. All outbound API calls, model downloads, and external communication go through the Executor, which rewrites auth credentials transparently. Even if an attacker gets code execution inside a container, they can't phone home, exfiltrate data, or download tools.</p>
+<div class="eliminates">Eliminates: <span>data exfiltration, command-and-control callbacks, unauthorized API access, supply-chain attacks via runtime downloads</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ours">Safebots</span>
+<h3>Seal script</h3>
+<div class="role">Deterministic image hardening</div>
+<p><code>attestation/image-seal/seal-image.sh</code> — removes SSH, host keys, all cloud agents, serial consoles, emergency shells, logs, caches, machine-id. Normalizes all timestamps to a fixed epoch. Asserts nothing forbidden survived. The snapshot of this sealed state is what the TPM measures and auditors bless. Two-image workflow: audit AMI (with SSH, for inspection) → seal → production AMI (no SSH, no console, no way in).</p>
+<div class="eliminates">Eliminates: <span>SSH access, stale credentials, log artifacts, non-deterministic image content</span></div>
+</div>
+</section>
+
+<!-- ═══════ CONTAINERS ═══════ -->
+<section id="containers">
+<div class="kick">03 — Container Layer</div>
+<h2>Sandboxed <em>isolation</em></h2>
+<p>Every org's application runs in its own container, isolated from every other org and from the host. The isolation isn't just Linux namespaces — it's a full userspace kernel (gVisor) that intercepts every syscall before it reaches the real kernel. Combined with AppArmor profiles, seccomp filters, and ZFS snapshots, a compromised container can't reach another container, the host, or even its own previous state.</p>
+
+<div class="tech">
+<span class="badge ext">Docker / Third-party</span>
+<h3>Docker + runsc (gVisor)</h3>
+<div class="role">Container runtime with userspace kernel</div>
+<p>Docker provides the packaging and lifecycle. gVisor (runsc) provides the actual isolation: a userspace kernel written in Go that implements the Linux syscall interface. Every syscall from the container goes through gVisor's Sentry, which re-implements it in a sandboxed context. The real kernel sees only gVisor's own (much smaller) syscall surface. Even a kernel exploit inside the container hits gVisor, not the host kernel.</p>
+<div class="eliminates">Eliminates: <span>container escapes via kernel exploits, cross-container interference, host kernel attack surface exposure</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ext">Linux kernel / Third-party</span>
+<h3>AppArmor + seccomp</h3>
+<div class="role">Mandatory access control + syscall filtering</div>
+<p>AppArmor profiles restrict what files and capabilities each container can access — a deny-by-default allowlist. seccomp-bpf filters restrict which syscalls are permitted at all. Both are shipped inside the measured base (environment.etc), so the confinement policy itself is part of the attestation: verifiers confirm not just that containers run, but that they run under these exact profiles.</p>
+<div class="eliminates">Eliminates: <span>privilege escalation, unauthorized file access, dangerous syscall abuse</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ext">OpenZFS / Third-party</span>
+<h3>ZFS</h3>
+<div class="role">Copy-on-write filesystem, snapshots, instant rollback</div>
+<p>Every container's data lives on a ZFS dataset. Snapshots are instant (copy-on-write, not block-copy). Rollback to any snapshot is atomic. Model weights arrive as ZFS datasets that can be cloned in milliseconds — a 70GB model "download" is a metadata operation. The database forking in tests (Db_Branch) uses ZFS clones: fork a live database, run tests against the fork, discard it. Zero-copy, instant, no data corruption risk.</p>
+<div class="eliminates">Eliminates: <span>slow model provisioning, data corruption from interrupted operations, expensive test isolation</span></div>
+</div>
+</section>
+
+<!-- ═══════ SERVER ═══════ -->
+<section id="server">
+<div class="kick">04 — Server Layer</div>
+<h2>Qbix <em>replaces everything</em></h2>
+<p>This is where a decade of building Qbix pays off. The entire server layer — TLS routing, HTTP handling, request sanitization, PHP execution — is Qbix code. No nginx. No php-fpm. No OpenSSL on the critical path. Every internet-facing component is code we wrote, can audit, and can fix. A competitor would need to trust third-party daemons they don't control. We just happened to already have the pieces.</p>
+
+<div class="tech">
+<span class="badge ours">Qbix</span>
+<h3>Qbix SNI Proxy</h3>
+<div class="role">TCP multiplexer — the only internet-facing code on the host</div>
+<p>~400 lines of C. Listens on port 443, reads the SNI hostname from the TLS ClientHello (the only plaintext bytes in a TLS connection), looks up the destination container in a JSON route table, and splices the raw TCP stream via <code>splice(2)</code> (zero-copy on Linux — data never enters userspace after the peek). Never terminates TLS. Never links OpenSSL. Never parses HTTP. Never holds a private key. Runs inside its own gVisor container. The Panel writes the route table and sends SIGHUP to reload.</p>
+<div class="eliminates">Eliminates: <span>nginx RCE (CVE-2026-123633, CVE-2026-123007), OpenSSL CVEs, HTTP/2 rapid-reset, request smuggling, TLS parser bugs — entire categories gone</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ours">Qbix</span>
+<h3>Qbix PHP Webserver</h3>
+<div class="role">Replaces both nginx and php-fpm inside each container</div>
+<p>Fork-after-preload architecture: 0ms bootstrap per request, shared-nothing (no state leaks between requests), ~30MB shared + ~5MB per worker. Handles PHP execution, static file serving, WebSocket, TLS termination (with its own ACME support), <code>X-Accel-Redirect</code>, and the component cache. Each container runs its own instance with its own TLS certificate. This is where TLS actually terminates — inside gVisor, so even a TLS parser bug is contained to one container.</p>
+<div class="eliminates">Eliminates: <span>php-fpm socket exposure, nginx reverse-proxy attack surface, cross-request state leaks</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ours">Qbix</span>
+<h3>Qbix Proxy (HTTP mode)</h3>
+<div class="role">7-stage structural request sanitization</div>
+<p>The same binary as the SNI proxy, but in HTTP mode it sits inside a container and validates every request before it reaches the application. Seven stages: method allowlist, URL normalization, header sanitization, content-type validation, body size limits, JSON depth/string limits, and multipart upload constraints (file count, size, extension, MIME type). Each backend declares its own constraint set. A request that fails any stage gets a rejection response — it never reaches the app code.</p>
+<div class="eliminates">Eliminates: <span>header injection, request smuggling, oversized payloads, malicious uploads, JSON bomb attacks</span></div>
+</div>
+</section>
+
+<!-- ═══════ APPLICATION ═══════ -->
+<section id="application">
+<div class="kick">05 — Application Layer</div>
+<h2>Runtime <em>and platform</em></h2>
+<p>The application layer is PHP for web apps and Node.js for the system service that orchestrates everything. The Qbix Platform provides the plugin architecture, real-time streams, and the entire framework apps are built on. This layer is where org-specific code runs — behind all the previous layers of containment.</p>
+
+<div class="tech">
+<span class="badge ext">PHP Group / Third-party</span>
+<h3>PHP 8.3</h3>
+<div class="role">Application runtime</div>
+<p>PHP runs web applications through the Qbix webserver's fork-after-preload model. Each request gets a clean process — no shared state, no leaked variables, no session pollution from other requests. PHP's own memory safety issues are contained by gVisor: even a PHP interpreter bug can't escape the container. The Qbix webserver handles PHP lifecycle directly, with no php-fpm intermediary.</p>
+</div>
+
+<div class="tech">
+<span class="badge ext">OpenJS Foundation / Third-party</span>
+<h3>Node.js</h3>
+<div class="role">System service and orchestration</div>
+<p>The "system component" — the Node.js service that manages containers, handles Panel API calls, orchestrates deploys, manages the route table, and brokers communication between the Executor and org containers. It runs as a host service (measured in the base image) and is the only way to manage a Safebox after it's sealed. No SSH, no console — just this authenticated API.</p>
+</div>
+
+<div class="tech">
+<span class="badge ours">Qbix</span>
+<h3>Qbix Platform</h3>
+<div class="role">Plugin architecture, real-time streams, app framework</div>
+<p>The web application framework that apps are built on. Provides the plugin system (each app is a plugin), real-time Streams (pub/sub with access control), user management, and the entire MVC stack. The Safebox plugin extends the platform with governance workflows, capability management, and the tool/model execution pipeline. The Panel is a Qbix Platform app. Safe Space (the user-facing community) is a Qbix Platform app. Everything above the server layer is Qbix plugins.</p>
+</div>
+</section>
+
+<!-- ═══════ LANGUAGE ═══════ -->
+<section id="language">
+<div class="kick">06 — Language Layer</div>
+<h2>Compiler-enforced <em>guarantees</em></h2>
+<p>The deepest layer of defense isn't a sandbox or a firewall — it's the programming language. SafeScript confines user-submitted workflows to pure computation. The U language goes further: it makes the server software itself machine-auditable by encoding capabilities, effects, and ownership into the type system. The compiler proves properties that an auditor would otherwise have to infer from reading every line.</p>
+
+<div class="tech">
+<span class="badge ours">Qbix</span>
+<h3>SafeScript</h3>
+<div class="role">Safe JavaScript subset for user-submitted code</div>
+<p>A computational subset of JavaScript that compiles to JS. SafeScript programs cannot access the filesystem, the network, the DOM, timers, or any global state. They receive input, compute, and return output. That's it. The constraint is structural — it's not a runtime sandbox that can be escaped, it's a language that can't express I/O. Used for user-defined workflows, custom validation logic, and computed fields in Safe Space.</p>
+<div class="eliminates">Eliminates: <span>user-code filesystem access, network exfiltration, prototype pollution, global state manipulation, timing attacks via setTimeout</span></div>
+</div>
+
+<div class="tech">
+<span class="badge ours">Qbix</span>
+<h3>U Language</h3>
+<div class="role">Compiler-enforced capabilities and machine-auditable binaries</div>
+<p>U is a systems language whose compiler enforces capability declarations, effect annotations, and ownership rules. A module without <code>o { Network.HTTP }</code> literally cannot make an HTTP request — it's a compile error. Functions marked <code>-E -D</code> (effect-free, deterministic) are provably pure, and that property composes transitively. The proof ships inside the binary as a <code>.u.meta</code> ELF section, covered by the binary's hash.</p>
+<p>When M-of-N auditors bless a Safebox image, they check declared capability surfaces against a policy — not thousands of lines of C looking for hidden <code>exec()</code> calls. The compiler turns "trust us, we audited it" into "the compiler proved these properties, and the proof is in the binary you're attesting."</p>
+<p>U also eliminates 11 bug categories at compile time: null dereference, use-after-free, data races, injection (template tags like <code>html</code> and <code>sql</code> reject raw strings), buffer overflows, dangling pointers, double free, uninitialized reads, TOCTOU races, format string bugs, and integer overflow (checked by default).</p>
+<div class="eliminates">Eliminates: <span>undeclared capabilities, hidden side effects, 11 categories of memory/concurrency/injection bugs, unauditable binaries</span></div>
+</div>
+</section>
+
+<!-- ═══════ TOGETHER ═══════ -->
+<section id="together">
+<div class="kick">07 — Composition</div>
+<h2>How they <em>fit together</em></h2>
+
+<p>A request arrives from the internet and passes through every layer:</p>
+
+<div class="tech" style="border-color:#3d3425">
+<p><strong>1. Hardware:</strong> The VM's memory is encrypted by AMD SEV-SNP. The cloud provider's hypervisor cannot read it. The boot measurements are signed by the chip.</p>
+<p><strong>2. OS:</strong> The root filesystem is verified by dm-verity on every read. No SSH, no shell, no package manager. The image is exactly what the auditors blessed.</p>
+<p><strong>3. Network:</strong> The request hits port 443 on the SNI proxy's gVisor container. The proxy reads the hostname from the ClientHello — 400 lines of C, no OpenSSL, no HTTP parsing — and splices the TCP stream to the right org container.</p>
+<p><strong>4. Container:</strong> Inside the org's gVisor sandbox, the Qbix webserver terminates TLS with the org's own certificate. The Qbix proxy (HTTP mode) validates the request through 7 sanitization stages.</p>
+<p><strong>5. Application:</strong> The Qbix Platform routes the request to the right plugin. PHP handles it in a fork-after-preload process with zero shared state.</p>
+<p><strong>6. User code:</strong> If the request triggers a user-defined workflow, SafeScript executes it in a computational sandbox — no I/O, no filesystem, no network.</p>
+<p style="margin-bottom:0"><strong>7. Attestation:</strong> At any point, a remote verifier can ask: what software is running? The hardware signs an attestation report. The dm-verity hash proves the filesystem. The <code>.u.meta</code> sections prove the capabilities. The M-of-N signatures prove the auditors blessed it. The chain is unbroken from AMD silicon to the U compiler.</p>
+</div>
+
+<div class="callout">An attacker who finds a bug in the Qbix webserver is inside one gVisor container with no egress. An attacker who finds a bug in gVisor is on a host with an immutable filesystem and encrypted memory. An attacker who finds a bug in both still can't forge the attestation report — that's signed by hardware they don't control. Each layer assumes the ones above it are compromised.</div>
+
+<figure>
+<svg viewBox="0 0 700 420" role="img" aria-label="Safebox technology stack: six layers from AMD SEV-SNP at the bottom through U Language at the top, with request flow arrows">
+<!-- Background -->
+<rect x="0" y="0" width="700" height="420" fill="none"/>
+
+<!-- Layer boxes, bottom to top -->
+<rect x="60" y="350" width="580" height="48" rx="4" fill="#2a1f12" stroke="#5a4a30" stroke-width="1"/>
+<text x="350" y="379" text-anchor="middle" fill="#dca63f" font-family="'IBM Plex Mono',monospace" font-size="12" font-weight="600" letter-spacing="0.08em">AMD SEV-SNP · NitroTPM</text>
+<text x="648" y="379" text-anchor="end" fill="#9a8f78" font-family="'IBM Plex Mono',monospace" font-size="9">HARDWARE</text>
+
+<rect x="60" y="290" width="580" height="48" rx="4" fill="#1f1c14" stroke="#3d3425" stroke-width="1"/>
+<text x="350" y="319" text-anchor="middle" fill="#e9e2d2" font-family="'IBM Plex Mono',monospace" font-size="12" font-weight="500" letter-spacing="0.06em">Ubuntu 24.04 · dm-verity · iptables · seal script</text>
+<text x="648" y="319" text-anchor="end" fill="#9a8f78" font-family="'IBM Plex Mono',monospace" font-size="9">OS</text>
+
+<rect x="60" y="230" width="580" height="48" rx="4" fill="#1f1c14" stroke="#3d3425" stroke-width="1"/>
+<text x="350" y="259" text-anchor="middle" fill="#e9e2d2" font-family="'IBM Plex Mono',monospace" font-size="12" font-weight="500" letter-spacing="0.06em">Docker + gVisor · AppArmor · seccomp · ZFS</text>
+<text x="648" y="259" text-anchor="end" fill="#9a8f78" font-family="'IBM Plex Mono',monospace" font-size="9">CONTAINERS</text>
+
+<rect x="60" y="170" width="580" height="48" rx="4" fill="#2a1f12" stroke="#5a4a30" stroke-width="1"/>
+<text x="350" y="199" text-anchor="middle" fill="#dca63f" font-family="'IBM Plex Mono',monospace" font-size="12" font-weight="600" letter-spacing="0.06em">SNI Proxy · Qbix Webserver · Qbix HTTP Proxy</text>
+<text x="648" y="199" text-anchor="end" fill="#c9805c" font-family="'IBM Plex Mono',monospace" font-size="9">SERVER</text>
+
+<rect x="60" y="110" width="580" height="48" rx="4" fill="#1f1c14" stroke="#3d3425" stroke-width="1"/>
+<text x="350" y="139" text-anchor="middle" fill="#e9e2d2" font-family="'IBM Plex Mono',monospace" font-size="12" font-weight="500" letter-spacing="0.06em">PHP · Node.js · Qbix Platform</text>
+<text x="648" y="139" text-anchor="end" fill="#9a8f78" font-family="'IBM Plex Mono',monospace" font-size="9">APPLICATION</text>
+
+<rect x="60" y="50" width="580" height="48" rx="4" fill="#2a1f12" stroke="#5a4a30" stroke-width="1"/>
+<text x="350" y="79" text-anchor="middle" fill="#dca63f" font-family="'IBM Plex Mono',monospace" font-size="12" font-weight="600" letter-spacing="0.06em">SafeScript · U Language</text>
+<text x="648" y="79" text-anchor="end" fill="#c9805c" font-family="'IBM Plex Mono',monospace" font-size="9">LANGUAGE</text>
+
+<!-- Request arrow -->
+<line x1="30" y1="380" x2="30" y2="68" stroke="#dca63f" stroke-width="1.5" stroke-dasharray="4,4"/>
+<polygon points="30,60 26,72 34,72" fill="#dca63f"/>
+<text x="18" y="220" text-anchor="middle" fill="#c9805c" font-family="'IBM Plex Mono',monospace" font-size="9" letter-spacing="0.1em" transform="rotate(-90,18,220)">REQUEST FLOW</text>
+
+<!-- Legend -->
+<rect x="60" y="6" width="8" height="8" rx="1" fill="#2a1f12" stroke="#5a4a30" stroke-width="0.5"/>
+<text x="74" y="13" fill="#c9805c" font-family="'IBM Plex Mono',monospace" font-size="9">QBIX-BUILT</text>
+<rect x="150" y="6" width="8" height="8" rx="1" fill="#1f1c14" stroke="#3d3425" stroke-width="0.5"/>
+<text x="164" y="13" fill="#9a8f78" font-family="'IBM Plex Mono',monospace" font-size="9">THIRD-PARTY</text>
+</svg>
+<figcaption>Six layers, bottom to top. Gold layers are Qbix-built. Each layer assumes the ones above it are compromised.</figcaption>
+</figure>
+
+</section>
+
+</main>
+
+<footer>
+<p>© 2026 Safebots Inc. · <a href="https://safebots.ai">safebots.ai</a></p>
+</footer>
+
+</div><!-- .main -->
+</div><!-- .page -->
+
+<script>
+(function(){
+  var sects = document.querySelectorAll('section[id]');
+  var sideLinks = document.querySelectorAll('.sidebar a[href^="#"]');
+  var mobLinks = document.querySelectorAll('.mobile-toc a[href^="#"]');
+  function update(){
+    var scrollY = window.scrollY || window.pageYOffset;
+    var current = '';
+    for(var i=0;i<sects.length;i++){
+      if(sects[i].getBoundingClientRect().top <= 80) current = sects[i].id;
+    }
+    sideLinks.forEach(function(a){ a.classList.toggle('active', a.getAttribute('href')==='#'+current) });
+    mobLinks.forEach(function(a){
+      var isActive = a.getAttribute('href')==='#'+current;
+      a.classList.toggle('active', isActive);
+      if(isActive){
+        var toc = document.getElementById('mobile-toc');
+        if(toc) toc.scrollLeft = a.offsetLeft - toc.offsetWidth/2 + a.offsetWidth/2;
+      }
+    });
+  }
+  var ticking=false;
+  window.addEventListener('scroll',function(){if(!ticking){requestAnimationFrame(function(){update();ticking=false});ticking=true}});
+  update();
+})();
+</script>
+<script type="module">import'https://unpkg.com/@qbix/q/dist/metrics.min.js';window.Metrics.init({endpoint:"https://safebots.ai/metrics.php"});</script>

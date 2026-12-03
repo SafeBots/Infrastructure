@@ -96,9 +96,9 @@ variable "console_data_volume_size_gb" {
 # --- Inner shape ---
 
 variable "shape" {
-  description = "OCI compute shape for the inner Safebox"
+  description = "OCI compute shape for the inner Safebox. E5/E6 for SEV-SNP."
   type        = string
-  default     = "VM.Standard.E4.Flex"
+  default     = "VM.Standard.E5.Flex"  # SEV-SNP capable
 }
 
 variable "shape_ocpus" {

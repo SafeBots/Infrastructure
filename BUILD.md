@@ -1,10 +1,12 @@
 # Building a Safebox
 
-Two paths. Both produce a sealed, SSH-removed, hardened image. The first works today; the second is the production target.
+Two paths. Both produce a sealed, SSH-removed, hardened image with dm-verity, measured boot, and SEV-SNP attestation. Path 1 (Ubuntu) is the primary production path, tested on all four clouds. Path 2 (NixOS) is the secondary path, offering reproducible builds as an optional convenience for auditors who want to rebuild from source rather than inspect the audit image.
 
-## Path 1 — Amazon Linux + dnf (works now, AWS only)
+The security chain is the same on both paths: dm-verity root filesystem → verity root hash in kernel cmdline → measured into PCRs by the signed bootloader → hardware attestation quote signed by the TEE (SEV-SNP or NitroTPM) → M-of-N blessed measurement. See `docs/ATTESTATION.md` for the full chain.
 
-The current shipping path. Produces an AMI on AWS. Not reproducible (the image measurement can't be independently verified by rebuilding), but functional, tested, and deployable today.
+## Path 1 — Ubuntu 24.04 (primary, all four clouds)
+
+The production path. Builds a dm-verity-protected image on Ubuntu 24.04 LTS with version-pinned packages, 47 FORBIDDEN packages, hardened dracut initrd (no emergency shell, no cloud-init), and a two-image workflow (audit AMI with SSH for inspection → seal → production AMI without SSH). Works on AWS, GCP, Azure, and OCI.
 
 **Prerequisites:** AWS CLI configured, an AWS account with the IAM policy in `aws/scripts/iam-policy-safebox-builder.json`, jq, and a running EC2 instance with an attached ZFS pool (`safebox-pool`) as the build target (or build from a clean Amazon Linux 2023 AMI).
 
@@ -16,7 +18,7 @@ The current shipping path. Produces an AMI on AWS. Not reproducible (the image m
 git clone https://github.com/Safebots/Infrastructure.git
 cd Infrastructure
 
-# 3. Install the base (packages, ZFS, Docker, nginx, PHP-FPM, Node, hardening)
+# 3. Install the base (packages, ZFS, Docker, SNI proxy, Qbix webserver, Node, hardening)
 sudo bash aws/scripts/components/base/install-base.sh
 
 # 4. Install the system component (the Node.js host service)
@@ -31,11 +33,13 @@ aws ec2 create-image --instance-id <instance-id> --name "safebox-sealed-$(date +
 
 Full detail: [`aws/docs/QUICKSTART.md`](aws/docs/QUICKSTART.md). Build pipeline: [`aws/scripts/build-ami.sh`](aws/scripts/build-ami.sh).
 
-**Limitations:** AWS only. Not reproducible (different builds of the same script produce different measurements, so independent verification of the attestation is not possible). The seal normalizes what it can, but the base isn't bit-identical across builds. This is the path for getting a Safebox running today; it is not the path for the reproducibility and multi-cloud claims.
+**Verification:** M-of-N auditors SSH into the audit AMI, inspect every binary, config file, and systemd unit. If they find nothing wrong, they sign the dm-verity root hash of the production (sealed) image. That signed measurement is what every verifier checks from then on. The audit + seal + blessing workflow is the verification model — auditors inspect the actual binary, not a source-level reconstruction.
 
-## Path 2 — NixOS (production target, all six clouds)
+**All four clouds:** The build script exists per cloud (`aws/scripts/build-image.sh`, `gcp/scripts/build-image.sh`, `oci/scripts/build-image.sh`). They share `common/base/install-base.sh` (packages, hardening, FORBIDDEN list) and `common/image/build-verity-root.sh` (dm-verity disk layout). Cloud-specific differences: kernel package (`linux-aws`, `linux-gcp`, `linux-oracle`), image capture format (AMI, GCE image, qcow2), and cloud agent FORBIDDEN entries.
 
-The reproducible path. One pinned flake produces sealed images for AWS, GCP, Azure, Oracle (OCI), IBM, and Alibaba. Independent parties can rebuild from the same flake and get the same measurement — which is what makes the attestation story verifiable rather than trusted.
+## Path 2 — NixOS (secondary, all six clouds)
+
+The reproducible path. One pinned flake produces sealed images for all clouds. Adds the convenience that an auditor can rebuild from the flake and get the same measurement — but this is optional, not required for security. The Ubuntu path's audit AMI inspection is equally valid for verification.
 
 **Prerequisites:** A machine with Nix 2.18+ installed, flakes enabled, and network access to `cache.nixos.org` and `github.com`. (This cannot run in the CI container — it needs a real Nix evaluator with cache access.)
 

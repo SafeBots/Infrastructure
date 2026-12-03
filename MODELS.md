@@ -10,6 +10,7 @@ For the full catalog with benchmarks and feature details, see [`docs/MODEL-CATAL
 
 | Model | Params | Runner | Hardware | Speed | Context | SAFEBUX |
 |-------|--------|--------|----------|-------|---------|---------|
+| Amazon Ergo | 1.1T MoE (55B active) | vllm | See memory requirements below | Unverified | 1M | 1.0 |
 | DeepSeek-R1 | 671B MoE | vllm | 8× H100 80GB | 37 tok/s | 128K | 1.5 |
 | DeepSeek-R1-Distill-70B | 70B | vllm | 2× A100 80GB | 85 tok/s | 128K | 0.8 |
 | DeepSeek V4.1 Flash | 552B MoE | u-omni, vllm | 4× H100 80GB | ~120 tok/s | 128K | 0.6 |
@@ -36,6 +37,26 @@ These models run on the [U runtime](model-runners/u-omni/) for native multimodal
 | DeepSeek V4.1 Flash (MLA) | text | ~890 | ~3.5MB | ~28MB | ~110MB |
 | Qwen3.8-Flash-Next | text | ~640 | ~2.5MB | ~20MB | ~80MB |
 | Qwen3.8-Omni-Flash | text, vision, audio | ~640 | ~2.5MB | ~20MB | ~80MB |
+
+### Amazon Ergo
+
+Amazon's first open-weight frontier model. 1.1 trillion parameters, sparse MoE with 256 routed experts plus one shared expert per layer. Each token activates 8 routed experts plus the shared expert, for about 55B active parameters. 1M-token context window, 128K max output. Text-only (no vision). Knowledge cutoff: June 2026.
+
+Optimized for coding and agentic execution. First among U.S. open-weight models on all seven coding benchmarks Amazon reports, including FrontierSWE v2 (31.5) and DeepSWE pass@1 (74.2). Internal AI SWE tasks: 14.3 minutes and $1.41 per task. Fixed reasoning effort (no thinking budget control), which inflates tokens on simple requests. Amazon advises pairing with test-and-verify agent loops.
+
+Weights on [HuggingFace](https://huggingface.co/amazon) in three precisions: MXFP4 (626 GB), MXFP8 (1.17 TB), BF16 (2.22 TB). Day-one support for SGLang and vLLM. Amazon Ergo Open-Weights License — commercial use allowed, MaaS providers over $20M gross revenue need a separate agreement. Training data reconstruction prohibited. EU AI Act high-risk limits apply.
+
+Bedrock pricing: $1/M input tokens, $0.03/M cached, $3/M output tokens.
+
+| Benchmark | Ergo | Kimi K3.1 Pro | Opus 5.5 | GPT-6 Astra |
+|---|---|---|---|---|
+| FMR-Bench AI SWE | 65.4 | 58.6 | 85.3 | 80.8 |
+| DeepSWE (pass@1) | 74.2 | 77.9 | 71.3 | 71.2 |
+| FrontierSWE v2 | 31.5 | 29.3 | 62.3 | 65.5 |
+| Terminal-Bench 4.0 | 46.2 | 63.3 | 65.2 | 58.3 |
+| AutomationBench-AA | 70.0 | 73.3 | 69.5 | 68.5 |
+
+Runner: `vllm` (or SGLang). Based on the listed weight sizes, fully GPU-resident inference requires approximately 2.22 TB (BF16), 1.17 TB (MXFP8), or 626 GB (MXFP4) for weights alone, before KV cache and runtime overhead. Sparse activation reduces compute, not total expert storage. Smaller GPU configurations require offloading or further compression. Hardware configurations, quantization quality and throughput have not been verified here.
 
 ---
 
@@ -84,21 +105,51 @@ These models run on the [U runtime](model-runners/u-omni/) for native multimodal
 
 | Model | Params | Runner | Hardware | Pipelines | SAFEBUX |
 |-------|--------|--------|----------|-----------|---------|
-| Wan 2.1 14B | 14B | wan-video | 1× H100 80GB | T2V, I2V, FLF2V, V2V, VACE | 50 |
-| Wan 2.1 1.3B | 1.3B | wan-video | 1× RTX 4090 | T2V, VACE | 15 |
+| Pika H3 Flex | 33B | pika-h3 | 1× H100 80GB | T2V, I2V, FLF2V, Ref2VA + audio | 60 |
+| Wan 2.2 A14B | 27B MoE (14B active) | wan-video | 1× H100 80GB | T2V, I2V, S2V, Animate, Camera, Control, Inpaint, VACE | 50 |
+| Wan 2.2 TI2V-5B | 5B | wan-video | 1× RTX 4090 | T2V, I2V, Control, Inpaint | 15 |
+| HunyuanVideo 1.5 | ~13B | hunyuan-video | 1× H100 80GB | T2V | 40 |
 | LTX-Video 0.9.5 | 700M | ltx-video | 1× H100 80GB | T2V | 30 |
+| CogVideoX-5B | 5B | cogvideo | 1× A100 40GB | T2V, I2V | 20 |
 
-### Wan 2.1 Pipelines
+### Pika H3 Flex
 
-| Pipeline | Shorthand | What it does | Max resolution |
-|----------|-----------|--------------|----------------|
-| Text-to-Video | T2V | Prompt → video | 1080p / ~10s |
-| Image-to-Video | I2V | Single image → animated video (14B only) | 720p / ~10s |
-| First-Last-Frame | FLF2V | Keyframe A + keyframe B → interpolated video (14B only) | 720p / ~10s |
-| Video-to-Video | V2V | Source video + prompt → restyled video (14B only) | 720p / ~10s |
-| VACE | VACE | Controllable generation: depth, pose, sketch, flow, scribble, inpaint, outpaint, reference-image | 720p |
+Post-trained and distilled (6 sampling steps) from MiniMax H3. #1 on DesignArena T2V leaderboard. Generates 15-second clips with synchronized stereo audio (32kHz) in 7 seconds. Native 768p at 24fps, 11 aspect ratios (21:9 through 9:21). ~210GB on disk. MiniMax Community License. Hosted features (4K upscaling, audio stems) available via Pika API.
 
-Wan 2.1 runs via [Diffusers](https://huggingface.co/docs/diffusers/main/en/api/pipelines/wan) or through the ComfyUI runner with community workflows. The 14B model is the quality leader on VBench; the 1.3B variant trades quality for speed on lighter hardware. Both are Apache 2.0.
+| Pipeline | What it does | Max output |
+|----------|--------------|------------|
+| Text-to-Video | Prompt → video + audio | 768p / 15s / 24fps |
+| Image-to-Video | First-frame or last-frame → video + audio | 768p / 15s |
+| First-Last-Frame | Keyframe A + B → interpolated video + audio | 768p / 15s |
+| Ref2VA | Up to 12 assets (9 images, 3 videos, 3 audio) → video + audio | 768p / 15s |
+
+Weights on [HuggingFace](https://huggingface.co/Pika-Labs/Pika-H3-Flex). Runs via ComfyUI or standalone inference.
+
+### Wan 2.2
+
+Upgraded from Wan 2.1. MoE architecture with two 14B experts (high-noise for structure, low-noise for detail), ~27B total but only 14B active per step. 65.6% more image training data, 83.2% more video data than 2.1. Apache 2.0.
+
+| Pipeline | Model | What it does |
+|----------|-------|--------------|
+| Text-to-Video | T2V-A14B | Prompt → video |
+| Image-to-Video | I2V-A14B | Single image → animated video |
+| Speech-to-Video | S2V-A14B | Audio-driven generation (wav2vec2) |
+| Animate | Animate-A14B | Character animation from reference image |
+| Camera Control | Fun-Camera-A14B | Dolly, pan, crane, handheld camera moves |
+| Control | Fun-Control-A14B, 5B | Depth, pose, sketch, flow-guided generation |
+| Inpaint | Fun-Inpaint-A14B, 5B | Video inpainting and first/last-frame fill |
+| VACE | Fun-VACE-A14B | Unified controllable editing |
+| Text+Image-to-Video | TI2V-5B | Combined T2V + I2V on consumer GPU |
+
+All pipelines output 720p at 24fps. LoRAs available for 4-step fast generation (LightX2V). Runs via [Diffusers](https://huggingface.co/docs/diffusers/main/en/api/pipelines/wan) or ComfyUI. Each MoE expert can take independent LoRAs at different strengths.
+
+### HunyuanVideo 1.5
+
+Tencent's open-weight video model. Strong prompt adherence and cinematic quality. 24GB VRAM minimum, 60GB for 720p, 80GB optimal. Up to 16 seconds at 720p. Tencent Open Source License. T2V only (I2V delayed). Runs via Diffusers or ComfyUI.
+
+### CogVideoX-5B
+
+Zhipu AI / THUDM. Text-to-video and image-to-video. ~6 seconds at 720p. Apache 2.0. Good Diffusers integration. Smaller 2B variant available for consumer GPUs.
 
 ---
 
@@ -121,8 +172,12 @@ Wan 2.1 runs via [Diffusers](https://huggingface.co/docs/diffusers/main/en/api/p
 | comfyui | — | Planned | Image |
 | kokoro-tts | — | Planned | Speech |
 | whisper | — | Planned | Transcription |
-| ltx-video | — | Planned | Video |
+| pika-h3 | — | Planned | Video + Audio |
 | wan-video | [`model-runners/wan-video/`](model-runners/wan-video/) | Skeleton | Video |
+| hunyuan-video | — | Planned | Video |
+| cogvideo | — | Planned | Video |
+| ltx-video | — | Planned | Video |
+| ergo | — | Planned | LLM (coding/agentic) |
 | triposr | — | Planned | 3D |
 | mineru | — | Planned | Document |
 | onnx | — | Planned | Edge inference |

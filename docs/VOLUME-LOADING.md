@@ -123,7 +123,7 @@ The download logic is generalized from `opsModels.downloadWithFallback()`:
 - **Wall-clock timeout.** 1 hour per file (`DOWNLOAD_TIMEOUT_MS`). Prevents a slow source from blocking the install indefinitely.
 - **Atomic file placement.** Each file is downloaded to `<destPath>.partial`, then renamed to `<destPath>` only after hash verification. A crash during download leaves only `.partial` files, which are cleaned up on the next install attempt.
 
-## Safecloud Source Type (Stub)
+## Safecloud Source Type
 
 Sources in the manifest can use the `safecloud:` URI scheme:
 
@@ -132,20 +132,33 @@ Sources in the manifest can use the `safecloud:` URI scheme:
   "path": "model.safetensors",
   "sha256": "a1b2c3...",
   "sources": [
-    "safecloud:QmRootCID123.../model.safetensors",
+    "safecloud:bafyabc123def456.../model.safetensors",
     "https://fallback.s3.amazonaws.com/model.safetensors"
   ]
 }
 ```
 
-The `safecloud:` source type is a stub for Phase 4. When implemented, it will:
+The volume loader resolves `safecloud:` URIs via the Safecloud team's `LocalArchiveResolver`:
 
-1. Parse the Safecloud CID (content identifier, which is the SHA-256 of the chunk or Merkle root).
-2. Request chunks from Drops (Safecloud's distributed storage nodes) via Jets.
-3. Reassemble chunks, verify each against its CID.
-4. Verify the reassembled file against the manifest's per-file SHA-256.
+1. **Parse** the URI into `{rootCid, relativePath}` using `LocalArchiveResolver.parseUri()`.
+2. **Local check** — the resolver reads `/run/safebox/safecloud-volumes.json` (written at boot by `safebox-discover-volumes`) and checks whether a local archive on an attached EBS volume contains this CID. If found, chunks are read directly from disk with no network traffic.
+3. **Network fallback** — if no local archive has the content, the resolver fetches chunks from the Safecloud network via the jet URL in `SAFECLOUD_JET_URL`.
+4. **Verify** — the reassembled file is verified against the manifest's per-file SHA-256, same as HTTPS sources.
 
-Until Phase 4, `safecloud:` sources are skipped and the loader falls through to HTTPS sources. The multi-source fallback mechanism handles this transparently.
+If the `LocalArchiveResolver` is not installed (the Safecloud package is missing), the `safecloud:` source is skipped and the loader falls through to HTTPS sources. The multi-source fallback mechanism handles this transparently.
+
+### Archive format
+
+Local archives come in two formats, both detected by the `SFCL` magic in the last 4 bytes:
+
+- **v1 (directory)** — a `.safecloud-volume` marker file and chunk files named by CID.
+- **v2 (packed)** — a single `.safecloud` file with a hierarchical tree descriptor (zlib-compressed JSON) instead of a flat index. Chunks are depth-first ordered, so a subtree (one model shard, one app bundle) is a contiguous byte range — the resolver returns `{offset, length}` for a single `pread()`.
+
+The resolver handles both formats transparently. The Safecloud team's v2 format uses uint48 offsets (281 TB cap per archive) and a tree descriptor that supports path resolution and contiguous subtree reads — features the volume loader benefits from for large model files.
+
+### ZFS clone optimization
+
+When a local archive contains a complete volume (`resolver.isComplete(rootCid)` returns true), the system service can ZFS-clone the archive dataset instead of reading individual chunks. A 70GB model becomes a metadata operation. The per-file SHA-256 verification still runs after the clone as a sanity check.
 
 ## Volume Registry
 

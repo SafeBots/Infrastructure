@@ -45,10 +45,39 @@ const secret = require('./secret');
 const sockets = require('./sockets');
 const ocpVerify = require('./ocpVerify');
 const governanceKeys = require('./governanceKeys');
+const opsAuthority = require('./opsAuthority');
+const sentinel = require('./sentinel');
+const inspector = require('./inspector');
+const incidentResponse = require('./incidentResponse');
+const rescuer = require('./rescuer');
+const auditorAccountability = require('./auditorAccountability');
+const { QueryProxyEngine, createHandler: createQueryProxyHandler } = require('./queryProxy');
+const { AnomalyEngine } = require('./anomalyEngine');
+const { FileProxyEngine, createHandler: createFileProxyHandler } = require('./fileProxy');
+const { EgressProxyEngine, createHandler: createEgressProxyHandler } = require('./egressProxy');
+const { createHandler: createSelfPatchHandler } = require('./selfPatch');
+const patchGovernance = require('./patchGovernance');
+const { CaptureStore, createHandler: createCaptureHandler } = require('./memberCapture');
 
 const MAX_BODY_BYTES = 1024 * 1024;  // 1 MiB
 const IS_TENANT = sockets.IS_TENANT;
 const TENANT = sockets.TENANT;
+
+// Never restart a production learning window implicitly on every process boot.
+// Training is a separate, explicit provisioning operation, not a default.
+const anomalyEngine = new AnomalyEngine({ training: false, stateFile: IS_TENANT ? null : '/var/lib/safebox/governance/anomaly-state.json' });
+const queryProxyEngine = new QueryProxyEngine({ anomalyEngine, requireOrgMap: true, suspendOnAnomaly: true, stateFile: IS_TENANT ? null : '/var/lib/safebox/governance/query-policy.json' });
+const fileProxyEngine = new FileProxyEngine({ training: false, requireACL: true });
+const egressProxyEngine = new EgressProxyEngine({ training: false });
+const queryProxyHandler = createQueryProxyHandler(queryProxyEngine);
+const fileProxyHandler = createFileProxyHandler(fileProxyEngine);
+const egressProxyHandler = createEgressProxyHandler(egressProxyEngine);
+const selfPatchHandler = createSelfPatchHandler(
+    process.env.SAFEBOX_GROKERS_PATH || '/opt/safebox/grokers',
+    patchGovernance.submit
+);
+const captureStore = new CaptureStore();
+const captureHandler = createCaptureHandler(captureStore, null, null);
 
 let auditProc = null;
 let auditFallback = false;
@@ -179,11 +208,30 @@ function reconcileIdentity(socketIdentity, bodyRef) {
 // are HMAC-only (no governance required).
 const GOVERNANCE_OPERATIONS = [
     { method: 'POST', prefix: '/system',             operation: 'system' },
-    { method: 'POST', prefix: '/containers/create',  operation: 'containers/create' },
+    { method: 'POST', prefix: '/containers/create',   operation: 'containers/create' },
     { method: 'POST', prefix: '/containers/destroy',  operation: 'containers/destroy' },
+    { method: 'POST', prefix: '/containers/snapshot', operation: 'snapshot_policy' },
+    { method: 'POST', prefix: '/volumes/remove', operation: 'volumes/remove' },
+    { method: 'POST', prefix: '/authority/ceremony', operation: 'authority_ceremony' },
+    { method: 'POST', prefix: '/authority/sign', operation: 'authority_sign' },
+    { method: 'POST', prefix: '/containers/clone',    operation: 'containers/create' },
     { method: 'POST', prefix: '/models/install',      operation: 'models/install' },
     { method: 'POST', prefix: '/volumes/install',     operation: 'volumes/install' },
-    { method: 'POST', prefix: '/succession/',         operation: 'succession/initiate' },
+    { method: 'POST', prefix: '/succession',          operation: 'succession/initiate' },
+    { method: 'POST', prefix: '/queryproxy/resume', operation: 'trigger_resume' },
+    { method: 'POST', prefix: '/queryproxy/load-callsite-map', operation: 'patch_deploy' },
+    { method: 'POST', prefix: '/fileproxy/set-acl', operation: 'file_acl' },
+    { method: 'POST', prefix: '/egress/allowlist/add', operation: 'egress_policy' },
+    { method: 'POST', prefix: '/egress/allowlist/remove', operation: 'egress_policy' },
+    { method: 'POST', prefix: '/egress/bearer-map/add', operation: 'credential_rekey' },
+    { method: 'POST', prefix: '/capture/retention', operation: 'retention_policy' },
+    { method: 'POST', prefix: '/authority/rotate', operation: 'key_rotation' },
+    { method: 'POST', prefix: '/incident/unfreeze', operation: 'trigger_resume' },
+    { method: 'POST', prefix: '/incident/verdict', operation: 'incident_verdict' },
+    { method: 'POST', prefix: '/rescuer/execute', operation: 'rescue_execute' },
+    { method: 'POST', prefix: '/rescuer/manage-snapshots', operation: 'snapshot_policy' },
+    { method: 'POST', prefix: '/auditors/blacklist', operation: 'auditor_blacklist' },
+    { method: 'POST', prefix: '/sentinel/restart', operation: 'sentinel_restart' },
 ];
 
 function governanceOperationFor(method, pathname) {
@@ -195,7 +243,7 @@ function governanceOperationFor(method, pathname) {
     return null;
 }
 
-function checkGovernance(method, pathname, body) {
+async function checkGovernance(method, pathname, query, body, socketIdentity) {
     const operation = governanceOperationFor(method, pathname);
     if (!operation) return null;  // HMAC-only — no governance required
 
@@ -216,12 +264,24 @@ function checkGovernance(method, pathname, body) {
             message: `operation '${operation}' requires an OCP governance claim` };
     }
 
-    const result = ocpVerify.verifyThreshold(claim, threshold.m, trustedKeys);
+    // A valid signature over an unrelated statement is not authorization.
+    const { ocpClaim, ...payload } = body;
+    const expected = { operation, audience: instanceIdentity.getPublicKeyHash(), requestHash: patchGovernance.digest({ method, pathname, query, payload, socketIdentity }) };
+    if (!claim.stm || ocpVerify.canonicalize(claim.stm) !== ocpVerify.canonicalize(expected)
+        || !Number.isSafeInteger(claim.exp) || claim.exp <= Math.floor(Date.now() / 1000)) {
+        return { ok: false, code: 'CLAIM_BINDING_REQUIRED', message: 'claim must bind the exact request and expire in the future' };
+    }
+    const result = await ocpVerify.verifyThreshold(claim, threshold.m, trustedKeys,
+        governanceKeys.getIdentityMap(), { hybrid: true });
     if (!result.ok) {
         return { ok: false, code: 'GOVERNANCE_REJECTED',
             message: `governance verification failed for '${operation}': ${result.message || result.code}` };
     }
 
+    // Consume the signed authorization before invoking its side effect. A
+    // fresh transport nonce cannot make a used governance claim reusable.
+    try { require('./claimReplay').consume(claim); }
+    catch (e) { return { ok: false, code: 'CLAIM_REPLAY_OR_STORAGE', message: e.message }; }
     return { ok: true };
 }
 
@@ -309,6 +369,107 @@ async function route(method, pathname, query, body, socketIdentity) {
         if (isControl) return { status: 'error', code: 'WRONG_SOCKET',
             message: '/embed only reachable from per-container sockets', _http: 403 };
         return await opsEmbed.handle(method, pathname, body);
+    }
+
+    // /authority — attested key ceremony and signing, control-only
+    if (pathname.startsWith('/authority')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/authority/* only reachable from control socket', _http: 403 };
+        const r = await opsAuthority.handle(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such authority endpoint', _http: 404 };
+    }
+
+    // /sentinel — host integrity watchdog, control-only
+    if (pathname.startsWith('/sentinel')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/sentinel/* only reachable from control socket', _http: 403 };
+        const r = sentinel.handle(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such sentinel endpoint', _http: 404 };
+    }
+
+    // /inspector — VPD for Safebox state, control-only
+    if (pathname.startsWith('/inspector')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/inspector/* only reachable from control socket', _http: 403 };
+        const r = inspector.handle(method, pathname, method === 'POST' ? { checkId: body && body.checkId } : body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such inspector endpoint', _http: 404 };
+    }
+
+    // /incident — container incident response, control-only
+    if (pathname.startsWith('/incident')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/incident/* only reachable from control socket', _http: 403 };
+        const r = incidentResponse.handle(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such incident endpoint', _http: 404 };
+    }
+
+    // /rescuer — recovery and backup management, control-only
+    if (pathname.startsWith('/rescuer')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/rescuer/* only reachable from control socket', _http: 403 };
+        const r = rescuer.handle(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such rescuer endpoint', _http: 404 };
+    }
+
+    // /auditors — auditor accountability, control-only
+    if (pathname.startsWith('/auditors')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/auditors/* only reachable from control socket', _http: 403 };
+        const r = auditorAccountability.handle(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such auditors endpoint', _http: 404 };
+    }
+
+    // /queryproxy — query proxy management, control-only
+    if (pathname.startsWith('/queryproxy')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/queryproxy/* only reachable from control socket', _http: 403 };
+        const r = queryProxyHandler(method, pathname, method === 'GET' ? query : body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such queryproxy endpoint', _http: 404 };
+    }
+
+    // /fileproxy — file proxy management, control-only
+    if (pathname.startsWith('/fileproxy')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/fileproxy/* only reachable from control socket', _http: 403 };
+        const r = fileProxyHandler(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such fileproxy endpoint', _http: 404 };
+    }
+
+    // /egress — egress proxy management, control-only
+    if (pathname.startsWith('/egress')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/egress/* only reachable from control socket', _http: 403 };
+        const r = egressProxyHandler(method, pathname, body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such egress endpoint', _http: 404 };
+    }
+
+    // /selfpatch — Grokers-powered self-patching, control-only
+    if (pathname.startsWith('/selfpatch')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/selfpatch/* only reachable from control socket', _http: 403 };
+        const proposalResult = await patchGovernance.handle(method, pathname, body);
+        if (proposalResult !== null) return proposalResult;
+        const r = selfPatchHandler(method, pathname, method === 'GET' ? query : body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such selfpatch endpoint', _http: 404 };
+    }
+
+    // /capture — member data capture, control-only
+    if (pathname.startsWith('/capture')) {
+        if (!isControl) return { status: 'error', code: 'WRONG_SOCKET',
+            message: '/capture/* only reachable from control socket', _http: 403 };
+        const r = captureHandler(method, pathname, method === 'GET' ? query : body);
+        if (r !== null) return r;
+        return { status: 'error', code: 'NOT_FOUND', message: 'no such capture endpoint', _http: 404 };
     }
 
     // /volumes — volume management, control-only
@@ -458,7 +619,12 @@ async function handleRequest(req, res, { socketIdentity, hmacKey }) {
     // governance signers. The claim must be present in body.ocpClaim,
     // verified against the governance key registry, and its stm must
     // bind to the requested operation. HMAC-only operations skip this.
-    const govResult = checkGovernance(method, pathname, body);
+    let govResult;
+    try { govResult = await checkGovernance(method, pathname, query, body, socketIdentity); }
+    catch (e) {
+        console.error('[system] governance verification error:', e.message);
+        govResult = { ok: false, code: 'GOVERNANCE_UNAVAILABLE', message: 'governance verification failed' };
+    }
     if (govResult && !govResult.ok) {
         sendJson(res, 403, { status: 'error', code: govResult.code, message: govResult.message });
         audit({ event: 'governance_fail', identity: socketIdentity, method, path: req.url, reason: govResult.code, durationMs: Date.now() - startedMs });

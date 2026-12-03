@@ -1,0 +1,24 @@
+#!/bin/bash
+# /usr/local/bin/composer — Safebox wrapper.
+# Real binary at /usr/local/lib/safecloud/real/composer
+set -euo pipefail
+
+case "${1:-}" in
+  install|update|require|remove)
+    if [ -f composer.lock ]; then
+      HASH=$(sha256sum composer.lock | cut -d' ' -f1)
+      if ! /usr/local/bin/safecloud registry verify-hash "$HASH" --quiet; then
+        echo "ERROR: composer.lock hash ($HASH) is not verified in the registry."
+        echo "Run 'safecloud registry status' or contact your auditors."
+        exit 1
+      fi
+    else
+      echo "ERROR: composer.lock not found. Create one with 'composer install' in dev mode first."
+      exit 1
+    fi
+    exec /usr/local/lib/safecloud/real/composer "$@" --no-scripts
+    ;;
+  *)
+    exec /usr/local/lib/safecloud/real/composer "$@"
+    ;;
+esac

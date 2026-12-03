@@ -46,21 +46,18 @@ because a plausible-looking fake attestation is worse than an obvious gap.
 
 | File | Phase | State |
 |---|---|---|
-| `measure/precompute-measurement.py` | 3.2 | Runnable; SEV path needs `sev-snp-measure`, AWS path needs the AMI build's measured-component list. Fails loudly without them. |
+| `measure/precompute-measurement.py` | 3.2 | Runnable; SEV path needs `sev-snp-measure`, AWS path needs the actual AWS reference PCR tuple. Fails loudly without them. |
 | `bless/bless-measurement.py` | 3.4 | **Complete, runnable** (Ed25519 via PyNaCl). Sign + combine M-of-N. |
 | `bless/transparency-log.py` | 5.3 | **Complete, runnable** reference (append-only hash-chain). Production = witnessed Merkle log. |
 | `seal/seal-key-to-policy.sh` | 3.3 | Correct-by-construction; **requires a TPM**. The load-bearing PolicyAuthorize seal. |
 | `../nixos/modules/scripts/unseal-zfs-key.sh` | 3.3 | Correct-by-construction; **requires a TPM**. Boot-time unseal; lives inside the flake root (see `seal/UNSEAL-MOVED.md`) and is shipped INTO the measured base via `zfs.nix` so the unseal logic is itself measured. Wired into the ZFS dataset service. |
-| `verify/verify-attestation.py` | 3.4/5.3 | **Complete, runnable** auditor-PKI layer; consumes a hardware-verified record + a signed revocation feed. |
+| `verify/verify-attestation.py` | 3.4/5.3 | Integrated raw-evidence and auditor-PKI verifier; requires pinned local policy, fresh challenge/key, signed feeds and persistent verifier state. See [runbook](verify/HARDWARE-VERIFICATION.md). |
 | `verify/hardware/validate-quote.py` | 3.4 | **Real chain-verification code** for SEV-SNP (AMD), NitroTPM (AWS), TDX (Intel); **needs a real quote + vendor roots** to run — fails loudly without them (never fakes a pass). |
 | `revoke/revocation-feed.py` | 5.3 | **Complete, runnable** — the "OCSP for measurements": signed, freshness-stamped, monotonic (anti-rollback) revocation feed. publish + check. |
 
 ## What still needs real hardware (the irreducible remainder)
 
-Everything the auditor-PKI *logic* covers is now built and tested end to end
-(bless → combine → transparency-log → verify → revoke, all runnable). The
-remainder is exactly what cannot be exercised without confidential-compute
-silicon:
+The integrated verifier has synthetic cryptographic regression coverage. Live hardware and end-to-end deployment validation are still required:
 
 1. **Running the hardware-quote validators against a real quote.**
    `verify/hardware/validate-quote.py` implements the real AMD/AWS/Intel chain
@@ -70,8 +67,7 @@ silicon:
    `unseal-zfs-key.sh`, exercised through `zfs.nix`. This is the Phase-3
    milestone that proves attestation-survives-updates on actual hardware.
 
-That's it — the remaining gap is silicon, not design. Everything above the
-hardware line is implemented and tested.
+The guest-side evidence acquisition, Safenet adapter configuration, measured rootfs linkage, collateral provisioning and operational rollback protection also need target deployment validation.
 
 ## Model A vs Model B
 

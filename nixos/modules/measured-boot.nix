@@ -45,6 +45,7 @@ in
     # Lanzaboote replaces systemd-boot with a UKI-signing boot path.
     # (Input wired in flake.nix; the module comes from the lanzaboote flake.)
     boot.loader.systemd-boot.enable = lib.mkForce false;
+    boot.loader.grub.enable = lib.mkForce false;  # no GRUB — UKI direct boot only
     boot.lanzaboote = {
       enable = true;
       pkiBundle = cfg.signingKeyDir;
@@ -53,12 +54,46 @@ in
     # UEFI + Secure Boot are prerequisites for a meaningful measured boot.
     boot.loader.efi.canTouchEfiVariables = false;  # immutable base: don't write vars
 
+    # Security-critical kernel parameters. These are embedded in the UKI and
+    # measured into PCRs. The roothash placeholder is replaced by
+    # nixos/scripts/build-verity-image.sh after computing the verity hash.
+    boot.kernelParams = [
+      "roothash=FILLED_BY_BUILD"     # dm-verity root hash, patched post-build
+      "systemd.volatile=overlay"      # read-only verity root + tmpfs overlay for writes
+      "lockdown=integrity"            # block /dev/mem, kexec, raw I/O, unsigned modules
+      "rd.shell=0"                    # no rescue shell in initrd
+      "rd.emergency=reboot"           # reboot on initrd failure, never drop to shell
+    ];
+
+    # Minimal initrd: only block I/O + dm-verity. No network, no USB, no sound.
+    boot.initrd.availableKernelModules = [
+      "nvme" "virtio_blk" "virtio_scsi" "virtio_pci"
+      "dm_mod" "dm_verity"
+    ];
+    boot.initrd.kernelModules = [ "dm_verity" ];
+    boot.initrd.network.enable = false;
+
+    # No emergency/rescue shell anywhere in the boot chain.
+    systemd.enableEmergencyMode = false;
+
     # Ensure a TPM2 userspace exists for measurement + later sealing.
     security.tpm2 = {
       enable = true;
       pkcs11.enable = true;
       tctiEnvironment.enable = true;
     };
+
+    # Build assertions — fail the NixOS evaluation if forbidden components
+    # are in the closure. These are the NixOS equivalent of the Ubuntu path's
+    # FORBIDDEN list in install-base.sh.
+    assertions = [
+      { assertion = !config.services.openssh.enable;
+        message = "SAFEBOX: SSH must not be enabled in the production image"; }
+      { assertion = !(config.services.cloud-init.enable or false);
+        message = "SAFEBOX: cloud-init must not be in the production closure"; }
+      { assertion = !config.boot.loader.grub.enable;
+        message = "SAFEBOX: GRUB must not be in the Safebox — Lanzaboote UKI only"; }
+    ];
 
     # The measured base must stay off the "mutable" list — anything that writes
     # into the measured boot path on a normal update would change M0 and break

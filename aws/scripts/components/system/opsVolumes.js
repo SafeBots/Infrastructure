@@ -21,6 +21,78 @@ const REGISTRY_PATH = path.join(STATE_DIR, 'volume-registry.json');
 
 const ALLOWED_VOLUME_TYPES = ['model', 'app', 'config', 'plugin', 'runner'];
 
+// ---------------------------------------------------------------------------
+// Safecloud local archive resolution
+// ---------------------------------------------------------------------------
+
+let _safecloudResolver = null;
+
+/**
+ * Lazy-load the Safecloud LocalArchiveResolver.  Returns null if the
+ * Safecloud package is not installed or the discovery manifest is missing.
+ */
+function getSafecloudResolver() {
+  if (_safecloudResolver !== undefined && _safecloudResolver !== null) {
+    return _safecloudResolver;
+  }
+  try {
+    var LocalArchiveResolver = require('Safecloud/LocalArchiveResolver');
+    _safecloudResolver = new LocalArchiveResolver(
+      '/run/safebox/safecloud-volumes.json'
+    );
+    return _safecloudResolver;
+  } catch (_e) {
+    _safecloudResolver = null;
+    return null;
+  }
+}
+
+/**
+ * Resolve a safecloud: URI to a local or network-fetched file, writing
+ * the result to destPath.  Throws on failure.
+ */
+function downloadSafecloud(sourceUri, destPath, expectedSize) {
+  var resolver = getSafecloudResolver();
+  if (!resolver) {
+    return Promise.reject(new Error(
+      'Safecloud LocalArchiveResolver not available; safecloud: source skipped'
+    ));
+  }
+
+  var parsed = resolver.constructor.parseUri
+    ? resolver.constructor.parseUri(sourceUri)
+    : null;
+  if (!parsed) {
+    return Promise.reject(new Error('Invalid safecloud: URI: ' + sourceUri));
+  }
+
+  // Try local archive first, then network via jet
+  var jetUrl = process.env.SAFECLOUD_JET_URL || null;
+
+  return resolver.resolve(sourceUri, { jetUrl: jetUrl })
+    .then(function (buf) {
+      // Write buffer to a .partial file, then rename (same atomic pattern
+      // as downloadHttps).
+      var partialPath = destPath + '.partial';
+      return new Promise(function (resolve, reject) {
+        fs.writeFile(partialPath, buf, function (err) {
+          if (err) return reject(err);
+          if (expectedSize && buf.length !== expectedSize) {
+            try { fs.unlinkSync(partialPath); } catch (_e) { /* ignore */ }
+            return reject(new Error(
+              'Safecloud size mismatch: expected ' + expectedSize +
+              ' but got ' + buf.length
+            ));
+          }
+          fs.rename(partialPath, destPath, function (err2) {
+            if (err2) return reject(err2);
+            resolve();
+          });
+        });
+      });
+    });
+}
+
 const MAX_REDIRECTS = 5;
 const CONNECT_TIMEOUT_MS = 30000;
 const READ_TIMEOUT_MS = 300000; // 5 minutes for large files
@@ -330,8 +402,11 @@ function downloadFileFromSources(sources, destPath, expectedSize) {
     idx++;
 
     if (source.startsWith('safecloud:')) {
-      console.log('  Safecloud source not yet implemented, skipping: ' + source);
-      return tryNext();
+      return downloadSafecloud(source, destPath, expectedSize).catch(function (err) {
+        lastErr = err;
+        console.log('  Safecloud source failed (' + source + '): ' + err.message);
+        return tryNext();
+      });
     }
     if (source.startsWith('file://')) {
       return copyLocalFile(source, destPath, expectedSize).catch(function (err) {

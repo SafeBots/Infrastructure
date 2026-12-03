@@ -452,6 +452,39 @@ async function runTests() {
     assert.strictEqual(result.valid, true, 'errors: ' + result.errors.join(', '));
   });
 
+  await asyncTest('boxAttestation rejects self-signed claims without a hardware verifier', async () => {
+    const kp = await generateKeypair();
+    const signed = await signClaim(buildSafeboxIdentityClaim(kp.publicKeyHex), kp);
+    const result = await Verify.boxAttestation(signed, { trustedImages: ['d'.repeat(64)], grantPolicy: {} });
+    assert.strictEqual(result.ok, false);
+    assert.ok(result.errors.some(e => e.includes('hardware verifier')));
+  });
+
+  await asyncTest('boxAttestation rejects an adapter without an authenticated image mapping', async () => {
+    const kp = await generateKeypair();
+    const signed = await signClaim(buildSafeboxIdentityClaim(kp.publicKeyHex), kp);
+    const result = await Verify.boxAttestation(signed, {challenge:'fixture',verifyHardware:async()=>({ok:true})});
+    assert.strictEqual(result.ok,false);
+    assert.ok(result.errors.some(e=>e.includes('advertised image')));
+  });
+  await asyncTest('boxAttestation rejects claimed confidential status when hardware does not establish it', async () => {
+    const kp = await generateKeypair();
+    const claim = buildSafeboxIdentityClaim(kp.publicKeyHex);
+    claim.stm.confidential = {type:'sev-snp'};
+    const signed = await signClaim(claim,kp);
+    const result = await Verify.boxAttestation(signed,{challenge:'fixture',requireConfidential:true,verifyHardware:async()=>({ok:true,imageHash:claim.stm.imageHash,measurementId:'a'.repeat(32),confidential:false})});
+    assert.strictEqual(result.ok,false);
+  });
+  await asyncTest('hardware adapter fails before launching verifier on missing signed challenge', async () => {
+    const kp = await generateKeypair();
+    const signed = await signClaim(buildSafeboxIdentityClaim(kp.publicKeyHex),kp);
+    const {createHardwareVerifier} = require('../lib/HardwareVerifier');
+    const challenge = 'ab'.repeat(32);
+    const adapter=createHardwareVerifier({python:'/nonexistent',script:'/nonexistent',trustPolicy:'/nonexistent',approvedEntry:'/nonexistent',state:'/nonexistent',revocationFeeds:['/nonexistent'],challenge,expectedPublicKey:kp.publicKeyHex,imageHash:signed.stm.imageHash,measurementId:'a'.repeat(32),quote:Buffer.from('fixture')});
+    assert.strictEqual((await adapter(signed,challenge)).ok,false);
+    assert.strictEqual((await adapter(signed,challenge)).ok,false);
+  });
+
   // ── Verify.publication ────────────────────────────────────────────────
 
   await asyncTest('publication: valid claim', async () => {

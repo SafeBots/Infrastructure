@@ -52,6 +52,19 @@ for bad in telnetd in.telnetd rlogind rshd amazon-ssm-agent ssm-agent \
   fi
 done
 
+# ── 1b. MANIFEST: generate the complete binary inventory BEFORE we seal ────────
+# This captures the state of the image as the auditors see it on the audit AMI.
+# The manifest lands inside the sealed image and is therefore covered by the
+# dm-verity root hash and the attestation quote.
+log "generating binary manifest"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -n "$R" ]; then
+  "$SCRIPT_DIR/generate-manifest.sh" --rootfs "$R" --output "$(p /opt/safebox/manifests/image-manifest.json)"
+else
+  "$SCRIPT_DIR/generate-manifest.sh" --output "$(p /opt/safebox/manifests/image-manifest.json)"
+fi
+log "manifest written to /opt/safebox/manifests/image-manifest.json"
+
 # ── 2. SECRETS + identity: nothing per-instance may persist into the image ─────
 log "removing key material and machine identity"
 rm -f "$(p /run/safebox/zfs-key)" "$(p /etc/safebox)"/*.key 2>/dev/null || true

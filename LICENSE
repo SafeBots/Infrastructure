@@ -1,216 +1,154 @@
 Safebots Source-Available License
-Version 1.0
+Version 1.1
 
-Copyright (c) 2026 Safebots Inc ("we", "us", "our", or the "Licensor").
-All rights reserved.
-
+Copyright (c) 2026 Safebots Inc. All rights reserved.
 
 WHY THIS LICENSE EXISTS
 -----------------------
 
-This software runs security-critical infrastructure. Its entire value rests on a
-promise: that the system does exactly what it says it does, and nothing else. A
-promise like that is worthless if you have to take our word for it. So we are
-giving you the means to check.
+Safebots makes security-critical software. Independent verification requires
+access to the source and permission to build, run, modify, and test it.
+We welcome independent research, security review, reproducible builds, and
+professional audits, including paid audits and publication of findings.
 
-You may read every line of this source code. You may build it yourself. You may
-run it to confirm it behaves as described, and you may reproduce our results
-independently. If our claims are true, you can verify that they are true — from
-the source, without asking us, without trusting us. That transparency is the
-point, and it is why this code is open for you to inspect.
-
-This is not open-source software, and we are honest about the one thing we hold
-back: our patents. We invented the methods this software embodies, and we keep
-the patent rights to them. We use those rights defensively — to stop this work
-from being copied, forked, or reimplemented into a competing product. You are
-free to look, learn, build, and verify. You are not free to take the patented
-inventions and run them in production or ship them in a competing system without
-a separate license from us.
-
-That is the whole bargain, in one sentence: a fully transparent, independently
-verifiable codebase, with the patents reserved so it cannot be turned into a
-competitor. Inspect and verify all you like. Practicing the patented inventions
-takes our permission.
-
-The formal terms follow. Where the plain-language explanation above and the
-formal terms below differ, the formal terms govern.
-
-
-================================================================================
-TERMS AND CONDITIONS
-================================================================================
-
+This is source-available software, not open-source software. You may inspect,
+verify and share research versions under these terms. We reserve commercial
+production and competitive exploitation rights in the software and our
+patented inventions. Separate production licenses are available from Safebots.
+The formal terms below govern.
 
 1. DEFINITIONS
 
-"Licensed Work" means the software, source code, configuration, documentation,
-and associated files that we make available under this license in this
-repository, in each version we so release.
+"Licensor" means Safebots Inc. "You" means the person or entity exercising
+rights under this License. "Licensed Work" means the material in the version
+of this repository expressly released by Licensor under this License, to the
+extent Licensor has authority to license it, excluding third-party material
+subject to separate terms. "Patent Claims" means claims of issued patents
+owned or controlled by Licensor and licensable by it without payment to a
+third party, including claims issuing from pending applications.
 
-"You" (or "Your") means the individual or legal entity exercising rights under
-this license. If you are acting for an organization, "You" includes that
-organization.
+"Permitted Use" means reading, studying, building, modifying, testing,
+benchmarking, teaching, evaluating, reproducing results, independent security
+research, and auditing or verifying the Licensed Work or systems using it.
+It includes paid research and professional audits, verification of live
+systems (including production evidence and attestation quotes), and operation
+of isolated evaluation or research environments. These activities may be
+performed for any organization, including a competitor, provided they do not
+operate the Licensed Work as a production service or use it to develop,
+distribute, or operate a competing product for commercial exploitation.
+Ordinary research, vulnerability disclosure, publication of findings, and
+independent evaluation are not competitive exploitation merely because they
+are compensated, benefit a competitor, or compare competing systems.
 
-"Non-Production Use" means using the Licensed Work for any of the following, and
-nothing beyond them: reading and studying the source code; building and
-compiling it; running it to inspect, test, evaluate, audit, or independently
-verify its behavior or reproduce its results; security research; education and
-teaching; and experimentation and development. Non-Production Use is use to
-LEARN ABOUT and CHECK the Licensed Work — not to operate a live service or
-product for others, and not to process other people's data as part of running a
-business.
+"Production Use" means operating the Licensed Work or derivatives as a live
+product, service or operational workload (including internal business use),
+processing real operational data to provide such a product or service, or
+commercially exploiting the Licensed Work as part of a competing offering.
+Production Use does not include Permitted Use, even if the system being
+independently audited is itself in production or an audit is compensated.
+"Competing Offering" means a product or service substantially substitutable
+for a Safebots product or service that incorporates or is derived from the
+Licensed Work, not independent software merely operating in the same market.
 
-"Production Use" means any use that is not Non-Production Use. This includes,
-without limitation: operating the Licensed Work (or anything derived from it) to
-provide a service or product to any third party; using it to process third-party
-data as part of a commercial or operational offering; and using it in, or as
-part of, any product or service that competes with any product or service we
-offer.
+2. COPYRIGHT LICENSE
 
-"Patent Claims" means any claims of any patent or patent application, now
-existing or later arising, that we own or control, that are or would be
-infringed by making, using, selling, offering to sell, importing, running, or
-otherwise practicing the Licensed Work or any method, technique, or invention it
-embodies.
+Subject to compliance with this License, Licensor grants You a worldwide,
+royalty-free, nonexclusive copyright license to inspect, reproduce, build,
+run and modify the Licensed Work for Permitted Use; to publish findings; and
+to redistribute the Licensed Work and modifications in source or object form
+solely for Permitted Use. You may create public or private research forks.
+Redistributions must include this License unchanged, preserve applicable
+copyright and attribution notices, and clearly identify material modifications.
+Recipients receive their permissions directly from Licensor for the Licensed
+Work. You may not sell, sublicense, distribute for Production Use, or otherwise
+commercially exploit the Licensed Work or its derivatives except under a
+separate written license. Charging for independent research or auditing, not
+for a production deployment or sale of the software, is expressly permitted.
+No confidentiality obligation or prior approval of findings is imposed.
 
+3. LIMITED PATENT LICENSE FOR VERIFICATION AND RESEARCH
 
-2. WHAT YOU MAY DO (COPYRIGHT LICENSE)
+Notwithstanding any other provision, Licensor grants You a worldwide,
+royalty-free, nonexclusive patent license under Patent Claims necessarily
+infringed by exercising the Permitted Use rights in Section 2, solely to the
+extent necessary to exercise those rights. This includes making, having made,
+using, importing, and sharing evaluation copies for Permitted Use; conducting
+paid audits; independently verifying live deployments; and reproducing and
+publishing verification and research results. Licensor will not assert its
+Patent Claims against You for those activities within this grant. This grant
+applies to eligible Patent Claims whether issued before or after this version
+is released. No separate written permission is required for Permitted Use.
 
-Subject to your compliance with this license, we grant You a worldwide,
-royalty-free, non-exclusive, non-transferable, non-sublicensable copyright
-license to:
+No patent license is granted for Production Use, sale for production, or
+commercial deployment of patented inventions outside Permitted Use. All other
+patent rights are reserved. Independently developed implementations are not
+subject to this copyright license merely because they implement similar ideas;
+any applicable, valid and enforceable patent claims remain subject to patent
+law and any existing grants or defenses. Nothing here expands patent rights
+beyond applicable law or limits statutory exceptions or lawful defenses.
 
-  (a) reproduce the Licensed Work and make copies of it;
-  (b) view, study, and analyze its source code;
-  (c) build and compile it;
-  (d) run it for Non-Production Use;
-  (e) create derivative works of it for Non-Production Use; and
-  (f) redistribute the Licensed Work and such derivative works, so long as every
-      copy you distribute (1) includes this entire license unchanged — including
-      the WHY THIS LICENSE EXISTS section and the PATENT RESERVATION in Section
-      4 — and (2) keeps intact all copyright, attribution, and notice text.
+4. PRODUCTION AND COMPETITIVE EXPLOITATION
 
-This is a COPYRIGHT license only. It grants nothing, and implies nothing, about
-patents. Patents are addressed exclusively in Sections 3 and 4, and those
-sections control over any contrary reading of this one.
+A separate written license from Licensor is required to exercise Licensor's
+copyright or patent rights outside the express grants above, including
+Production Use, offering hosted production instances, distributing copies for
+production, and commercial deployment of derivatives as Competing Offerings.
+No rights are implied by publication, source availability, or this License
+beyond the express grants and applicable law. Contact Safebots Inc. for
+commercial terms. This License does not automatically convert to a permissive
+or open-source license.
 
+5. PRIOR VERSIONS AND THIRD-PARTY MATERIAL
 
-3. WHAT REQUIRES A SEPARATE LICENSE (PRODUCTION USE)
+This License applies prospectively to versions expressly released under it.
+It does not revoke, amend or restrict rights previously granted under Apache
+2.0, MIT, or other licenses for material covered by those grants. It does not
+purport to relicense material for which Licensor lacks authority, and does
+not alter applicable third-party licenses, notices, or obligations. Those
+terms continue to govern the relevant material. No trademark rights are
+conferred except as permitted by law for accurate attribution or description.
+Nothing here restricts rights granted by applicable platform terms to view or
+fork a public repository within that platform. Such rights do not themselves
+grant unrestricted off-platform commercial exploitation of the Licensed Work.
 
-The rights in Section 2 cover Non-Production Use only. Production Use of the
-Licensed Work is not granted by this license.
+6. TERMINATION
 
-If you want to make Production Use of the Licensed Work — to run it in a live
-product or service, to process other people's data with it commercially, or to
-build something that competes with us — you need a separate written license from
-us.
-
-
-4. WHAT WE KEEP (PATENT RESERVATION) — PLEASE READ
-
-NO PATENT LICENSE IS GRANTED. We grant You no license, immunity, covenant not to
-sue, or other right under any Patent Claims — not expressly, and not by
-implication, estoppel, patent exhaustion, or any other legal doctrine. ALL
-PATENT RIGHTS ARE EXPRESSLY RESERVED.
-
-For the avoidance of doubt, and despite anything else in this license or any
-doctrine that might otherwise be argued to apply:
-
-  (a) The copyright permissions in Section 2 do not carry with them, and must
-      not be construed to grant or imply, any license to any Patent Claim. The
-      grant of copyright rights and the reservation of patent rights are
-      independent and intentional.
-
-  (b) Nothing you are permitted to do under this license — including reading,
-      building, running for Non-Production Use, verifying, reproducing, or
-      redistributing the Licensed Work — gives you any right to practice any
-      invention covered by our Patent Claims. We do not waive those claims, and
-      we expressly preserve every right to enforce them against any practice of
-      the inventions that we have not separately licensed in writing.
-
-  (c) Without limiting the above, you receive no right to make Production Use of
-      any patented method embodied in the Licensed Work, and no right to
-      reimplement, reproduce, port, or deploy any such patented method in any
-      product or service — whether or not you use our source code to do it —
-      except under a separate written patent license from us.
-
-  (d) We may grant patent licenses separately, to whom we choose and on terms we
-      choose, entirely at our discretion. The absence of such a separate grant
-      leaves all Patent Claims fully in force and fully enforceable.
-
-This license does not convert to an open-source or any more permissive license,
-and does not expire or change, after any period of time or on any event. Our
-copyright and patent rights stay reserved unless and until we expressly grant
-otherwise in a separate signed writing.
-
-
-5. WHAT THIS LICENSE DOES NOT GIVE YOU
-
-  (a) No trademark rights. This license grants no right in our names, logos, or
-      trademarks. You may use them only as reasonably necessary to describe the
-      origin of the Licensed Work accurately (nominative use).
-
-  (b) No rights in third-party components except as their own licenses provide.
-      The Licensed Work includes or relies on third-party components under their
-      own licenses. Those licenses govern those components — see THIRD-PARTY
-      NOTICES below.
-
-  (c) No warranty and no support. See Sections 7 and 8.
-
-
-6. IF YOU BREAK THESE TERMS (TERMINATION)
-
-If you use the Licensed Work in any way this license does not permit, your rights
-under this license end automatically — for every version of the Licensed Work,
-not just the copy you misused. Reinstatement, if any, is at our discretion.
-
-Sections 1, 4, 5, 7, and 8 survive termination, along with any provision that by
-its nature should survive.
-
+Permissions under this License terminate automatically for a material breach
+that is not cured within 30 days after notice from Licensor. Deliberate
+unauthorized Production Use or redistribution for Production Use is grounds
+for immediate termination. Termination does not affect independent rights
+under prior licenses or applicable law, or the rights of compliant downstream
+recipients. No patent assertion will be made solely for Permitted Use that
+occurred while the applicable permission was in effect. Sections 3 (reservation
+of other rights), 4, 5, 7, 8 and 9 survive to the extent applicable.
 
 7. NO WARRANTY
 
-To the fullest extent permitted by law, the Licensed Work is provided "AS IS" and
-"AS AVAILABLE," without warranties or conditions of any kind, whether express,
-implied, or statutory, including without limitation any implied warranties of
-merchantability, fitness for a particular purpose, title, accuracy, or
-non-infringement. You bear the entire risk of using the Licensed Work.
-
+To the maximum extent permitted by law, the Licensed Work is provided "AS IS"
+and "AS AVAILABLE", without warranties or conditions of any kind, express,
+implied or statutory, including merchantability, fitness for a particular
+purpose, title, accuracy and non-infringement. You bear the risk of use.
 
 8. LIMITATION OF LIABILITY
 
-To the fullest extent permitted by law, in no event will we be liable to you for
-any direct, indirect, incidental, special, exemplary, punitive, or consequential
-damages, or for any lost profits, lost data, or business interruption, arising
-out of or relating to this license or the Licensed Work, under any theory of
-liability, even if we have been advised of the possibility of such damages.
-
+To the maximum extent permitted by law, Licensor shall not be liable for any
+direct, indirect, incidental, special, exemplary, punitive or consequential
+damages, lost profits, lost data or business interruption arising from this
+License or the Licensed Work, under any theory of liability, even if advised
+of the possibility of such damages. Nothing excludes liability that cannot
+lawfully be excluded.
 
 9. GENERAL
 
-  (a) Entire understanding. This license is the entire agreement between you and
-      us regarding the Licensed Work under it, and replaces any prior
-      understanding on that subject.
+This License governs the rights granted for the Licensed Work under it. A
+separate written agreement may grant additional rights. Failure to enforce a
+provision is not a waiver. If a provision is unenforceable, the remainder
+continues in effect to the maximum extent permitted by law. All rights not
+expressly granted are reserved, subject to prior licenses and applicable law.
 
-  (b) No waiver. Our failure to enforce any provision is not a waiver of it.
-
-  (c) Severability. If any provision is held unenforceable, the rest remains in
-      effect, and the unenforceable provision is limited only to the minimum
-      extent necessary — with particular intent that the PATENT RESERVATION in
-      Section 4 be given the maximum effect the law allows.
-
-  (d) No implied licenses. Except for the copyright rights expressly granted in
-      Section 2, no rights are granted by implication or otherwise. All rights
-      not expressly granted are reserved.
-
-
-================================================================================
 THIRD-PARTY NOTICES
-
-The notices below govern third-party components only, NOT the Licensed Work, and
-are preserved from the prior LICENSE. Nothing in the license above modifies them;
-where any third-party license grants rights the license above does not, that
-third-party license controls for that component.
+-------------------
+These notices are informational; the actual component licenses govern.
 
 NOTICE: AI Model Licenses
 
@@ -241,15 +179,13 @@ See docs/LICENSE-MEDIA.md for complete media toolchain license information.
 
 ---
 
-NOTICE: GPL-Free Guarantee
+NOTICE: Runtime license review
 
-All runtime components use permissive licenses. No GPL dependencies
-are included in the runtime execution path.
+Runtime licensing depends on the selected images, packages and build flags.
+Review the complete dependency and image license inventory before distribution.
 
 Flagged components (optional):
 - diffusion-small: AGPL (Stable Diffusion)
 - index: SSPL (FalkorDB)
 
 These components are clearly flagged and are optional add-ons.
-
-================================================================================

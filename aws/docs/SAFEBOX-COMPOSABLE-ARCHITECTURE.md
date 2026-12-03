@@ -1,3 +1,5 @@
+> **Historical snapshot (April 2026).** The composable component model described here is still the design, but the base platform changed from Amazon Linux to Ubuntu with dm-verity in the May 2026 hardening pass. See `docs/HARDENING-PLAN.md`.
+
 # Safebox Composable AMI Architecture
 
 ## Design Philosophy

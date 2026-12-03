@@ -9,6 +9,7 @@
   "exports": {
     ".": "./lib/SafenetNode.js",
     "./verify": "./lib/Verify.js",
+    "./hardware-verifier": "./lib/HardwareVerifier.js",
     "./claims": "./lib/Claims.js",
     "./identity": "./lib/Identity.js"
   },

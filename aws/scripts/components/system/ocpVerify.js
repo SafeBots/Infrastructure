@@ -4,10 +4,12 @@
 // The base layer ONLY verifies claims — it never signs. Signing is done by
 // the governance quorum on the Safebox side.
 //
-// Supports hybrid post-quantum verification: both ES256 (P-256 + SHA-256) and
-// ML-DSA-65 (FIPS 204) signatures. Keys are identified by data:key/ URIs:
+// Supports hybrid post-quantum verification: ES256 (P-256 + SHA-256),
+// ML-DSA-65 (FIPS 204, lattice-based), and SLH-DSA-SHAKE-256f (FIPS 205,
+// hash-based / SPHINCS+). Keys are identified by data:key/ URIs:
 //   - data:key/es256;base64,<SPKI-DER>
 //   - data:key/ml-dsa-65;base64,<raw-1952-byte-pk>
+//   - data:key/slh-dsa-shake-256f;base64,<raw-64-byte-pk>
 //
 // OCP wire format:
 //   {
@@ -15,7 +17,8 @@
 //     iss: "<issuer identifier>",
 //     sub: "<subject identifier>",
 //     stm: { <statement object — operation-specific> },
-//     key: [ "data:key/es256;base64,<spki>", "data:key/ml-dsa-65;base64,<pk>", ... ],
+//     key: [ "data:key/es256;base64,<spki>", "data:key/ml-dsa-65;base64,<pk>",
+//            "data:key/slh-dsa-shake-256f;base64,<pk>", ... ],
 //     sig: [ "<signature-base64>", ... ],
 //     nbf: <unix-seconds>,
 //     exp: <unix-seconds>
@@ -29,13 +32,21 @@
 
 const crypto = require('crypto');
 
-// Lazy-loaded ML-DSA-65 module (ESM, loaded on first use)
+// Lazy-loaded post-quantum modules (ESM, loaded on first use)
 let _ml_dsa65 = null;
 async function getMlDsa65() {
     if (_ml_dsa65) return _ml_dsa65;
     const mod = await import('@noble/post-quantum/ml-dsa.js');
     _ml_dsa65 = mod.ml_dsa65;
     return _ml_dsa65;
+}
+
+let _slh_dsa_shake_256f = null;
+async function getSlhDsa() {
+    if (_slh_dsa_shake_256f) return _slh_dsa_shake_256f;
+    const mod = await import('@noble/post-quantum/slh-dsa.js');
+    _slh_dsa_shake_256f = mod.slh_dsa_shake_256f;
+    return _slh_dsa_shake_256f;
 }
 
 // ── Key URI parsing ────────────────────────────────────────────────────────
@@ -119,7 +130,7 @@ async function verify(claim) {
         return { ok: false, validSigners: 0, errors: ['claim must be an object'] };
     }
     if (claim.ocp !== 1) {
-        errors.push('unsupported ocp version (expected 1)');
+        return { ok: false, validSigners: 0, errors: ['unsupported ocp version (expected 1)'] };
     }
     if (!Array.isArray(claim.key) || !Array.isArray(claim.sig)) {
         return { ok: false, validSigners: 0, errors: ['key and sig must be arrays'] };
@@ -160,6 +171,8 @@ async function verify(claim) {
                 // ES256: sign SHA-256(canonical), verify with SPKI DER key
                 // Accept both DER and IEEE P1363 (raw r||s) signature formats.
                 // The Safebox platform stores sigs as raw r||s (64 bytes).
+                const publicKey = crypto.createPublicKey({ key: parsed.bytes, format: 'der', type: 'spki' });
+                if (publicKey.asymmetricKeyType !== 'ec' || publicKey.asymmetricKeyDetails.namedCurve !== 'prime256v1') throw new Error('not a P-256 key');
                 const isDer = sigBuf.length > 64;
                 ok = crypto.verify('sha256', canonicalBytes, {
                     key: parsed.bytes,
@@ -172,6 +185,12 @@ async function verify(claim) {
                 // FIPS 204 does internal SHAKE-256 hashing
                 const ml_dsa65 = await getMlDsa65();
                 ok = ml_dsa65.verify(sigBuf, canonicalBytes, parsed.bytes);
+            } else if (parsed.algorithm === 'slh-dsa-shake-256f') {
+                // SLH-DSA-SHAKE-256f (SPHINCS+): hash-based, no lattice assumption
+                // FIPS 205. 64-byte public key, ~49856-byte signatures.
+                // Highest confidence PQ security — breaks only if SHAKE breaks.
+                const slh = await getSlhDsa();
+                ok = slh.verify(sigBuf, canonicalBytes, parsed.bytes);
             } else {
                 errors.push(`sig[${i}] unsupported algorithm: ${parsed.algorithm}`);
                 continue;
@@ -188,7 +207,7 @@ async function verify(claim) {
     }
 
     return {
-        ok: validSigners > 0,
+        ok: validSigners > 0 && errors.length === 0,
         validSigners,
         errors: errors.length > 0 ? errors : undefined,
     };
@@ -203,8 +222,10 @@ async function verify(claim) {
 // (Map<keyUri, identityId>), the same signer with both ES256 and ML-DSA-65
 // keys counts once toward the threshold (by identity, not by key).
 
-async function verifyThreshold(claim, minSigners, trustedKeys, identityMap) {
-    if (!claim || typeof claim !== 'object') {
+async function verifyThreshold(claim, minSigners, trustedKeys, identityMap, policy = {}) {
+    if (!Number.isSafeInteger(minSigners) || minSigners < 1)
+        return { ok: false, code: 'INVALID_THRESHOLD' };
+    if (!claim || typeof claim !== 'object' || claim.ocp !== 1) {
         return { ok: false, code: 'INVALID_CLAIM', message: 'claim must be an object' };
     }
     if (!Array.isArray(claim.key) || !Array.isArray(claim.sig)) {
@@ -237,6 +258,7 @@ async function verifyThreshold(claim, minSigners, trustedKeys, identityMap) {
     const seenKeys = new Set();
     const seenIdentities = new Set();
     const signers = [];
+    const familiesByIdentity = new Map();
 
     for (let i = 0; i < claim.key.length; i++) {
         const keyUri = claim.key[i];
@@ -261,6 +283,8 @@ async function verifyThreshold(claim, minSigners, trustedKeys, identityMap) {
             let ok = false;
 
             if (parsed.algorithm === 'es256') {
+                const publicKey = crypto.createPublicKey({ key: parsed.bytes, format: 'der', type: 'spki' });
+                if (publicKey.asymmetricKeyType !== 'ec' || publicKey.asymmetricKeyDetails.namedCurve !== 'prime256v1') throw new Error('not a P-256 key');
                 const isDer = sigBuf.length > 64;
                 ok = crypto.verify('sha256', canonicalBytes, {
                     key: parsed.bytes,
@@ -271,22 +295,35 @@ async function verifyThreshold(claim, minSigners, trustedKeys, identityMap) {
             } else if (parsed.algorithm === 'ml-dsa-65') {
                 const ml_dsa65 = await getMlDsa65();
                 ok = ml_dsa65.verify(sigBuf, canonicalBytes, parsed.bytes);
+            } else if (parsed.algorithm === 'slh-dsa-shake-256f') {
+                const slh = await getSlhDsa();
+                ok = slh.verify(sigBuf, canonicalBytes, parsed.bytes);
             }
             // Unknown algorithms silently skipped (not in trusted set anyway)
 
             if (ok) {
                 seenKeys.add(keyUri);
 
-                // Identity deduplication: if an identityMap is provided,
-                // the same signer with multiple key types counts once
+                // Hybrid mode requires both independent families for each
+                // counted registry identity. Never count claim-supplied identities.
                 const identity = identityMap ? identityMap.get(keyUri) : null;
+                const fingerprint = crypto.createHash('sha256')
+                    .update(parsed.bytes).digest('hex').slice(0, 16);
+                if (policy.hybrid) {
+                    if (!identity) continue;
+                    const family = parsed.algorithm === 'es256' ? 'classical' : 'post-quantum';
+                    const families = familiesByIdentity.get(identity) || new Set();
+                    families.add(family);
+                    familiesByIdentity.set(identity, families);
+                    if (families.size < 2 || seenIdentities.has(identity)) continue;
+                    seenIdentities.add(identity);
+                    signers.push(fingerprint);
+                    continue;
+                }
                 if (identity) {
                     if (seenIdentities.has(identity)) continue;
                     seenIdentities.add(identity);
                 }
-
-                const fingerprint = crypto.createHash('sha256')
-                    .update(parsed.bytes).digest('hex').slice(0, 16);
                 signers.push(fingerprint);
             }
         } catch (_e) {

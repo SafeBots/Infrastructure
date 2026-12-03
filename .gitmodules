@@ -1,3 +1,6 @@
 [submodule "Safenet"]
 	path = Safenet
 	url = https://github.com/SafeBots/Safenet.git
+[submodule "vendor/qbix-proxy"]
+	path = vendor/qbix-proxy
+	url = https://github.com/Qbix/proxy.git

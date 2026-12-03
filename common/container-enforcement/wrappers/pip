@@ -1,0 +1,33 @@
+#!/bin/bash
+# /usr/local/bin/pip — Safebox wrapper.
+# Real binary at /usr/local/lib/safecloud/real/pip
+set -euo pipefail
+
+case "${1:-}" in
+  install)
+    # Look for a requirements file in the arguments
+    REQ_FILE=""
+    PREV=""
+    for arg in "$@"; do
+      if [ "$PREV" = "-r" ]; then
+        REQ_FILE="$arg"
+        break
+      fi
+      PREV="$arg"
+    done
+
+    if [ -n "$REQ_FILE" ] && [ -f "$REQ_FILE" ]; then
+      HASH=$(sha256sum "$REQ_FILE" | cut -d' ' -f1)
+      if ! /usr/local/bin/safecloud registry verify-hash "$HASH" --quiet; then
+        echo "ERROR: $REQ_FILE hash ($HASH) is not verified in the registry."
+        echo "Run 'safecloud registry status' or contact your auditors."
+        exit 1
+      fi
+    fi
+
+    exec /usr/local/lib/safecloud/real/pip "$@" --no-cache-dir
+    ;;
+  *)
+    exec /usr/local/lib/safecloud/real/pip "$@"
+    ;;
+esac

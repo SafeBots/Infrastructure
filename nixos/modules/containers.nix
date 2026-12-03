@@ -3,21 +3,20 @@
 # The container tier — category-2 (README): ADDITIONAL services that ride
 # beside the measured base, NOT duplicates of the core daemons.
 #
-# F1/F3 RESOLVED (host-authoritative): nginx, mariadb, and php are now HOST
-# services in the MEASURED base (base.nix). They are therefore REMOVED from the
-# container tier — no more dual-layer duplication, no more version skew, no more
-# "two nginxes" (F1). The host nginx owns 80/443 and is what Autohost configures.
+# F1/F3 RESOLVED (host-authoritative): mariadb and php are HOST services in
+# the MEASURED base (base.nix). nginx is REMOVED from the host entirely —
+# replaced by the Qbix SNI proxy (vendor/qbix-proxy) running in its own
+# gVisor container. The SNI proxy is the front door on port 443: it reads
+# the TLS ClientHello hostname and splices the TCP stream to the right
+# org container. Each org container does its own TLS termination via the
+# Qbix webserver inside gVisor.
 #
 # What remains in containers here are the services that are legitimately
-# category-2: the always-on SUPPORT tier (app sandbox, search, media, browser,
-# system API). Model runners are dynamic + governed — see model-runners/. Plus ANY EXTRA WEBSERVERS an
-# app wants to run behind the host nginx. These are digest-pinned and verified
-# by app-verify.nix before they start (the Model-A category-2 guarantee).
-#
-# Extra webservers pattern: run them as containers on internal ports; the
-# MEASURED host nginx reverse-proxies to them. That keeps the trust-root front
-# door (nginx) measured while letting apps bring their own app servers as
-# category-2 containers behind it.
+# category-2: the SNI proxy (front door), the always-on SUPPORT tier (app
+# sandbox, search, media, browser, system API), and model runners (dynamic +
+# governed — see model-runners/). Plus ANY EXTRA WEBSERVERS an app wants to
+# run behind the SNI proxy. These are digest-pinned and verified by
+# app-verify.nix before they start (the Model-A category-2 guarantee).
 { config, pkgs, lib, ... }:
 
 let
@@ -73,9 +72,7 @@ in
       "docker.service"
       "safebox-zfs-datasets.service"
       "safebox-verify-apps.service"   # digest gate must pass first (fail-closed)
-      "nginx.service"                 # host nginx (the reverse proxy) up first
       "mysql.service"                 # host mariadb up first
-      "phpfpm-safebox.service"
     ];
     requires = [ "docker.service" "safebox-verify-apps.service" ];
     # AppArmor profiles must be loaded before containers reference them.

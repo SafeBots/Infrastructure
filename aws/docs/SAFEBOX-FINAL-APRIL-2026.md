@@ -1,3 +1,5 @@
+> **Historical snapshot (April 23, 2026).** Superseded by the May 2026 hardening pass. See `docs/HARDENING-PLAN.md` and `docs/SAFEBOXES-PLAN.md`.
+
 # Safebox Composable AMI Architecture - FINAL (April 23, 2026)
 
 ## Updated with Latest April 2026 Models

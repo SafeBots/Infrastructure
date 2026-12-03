@@ -23,10 +23,7 @@ function pruneNonces() {
         if (expiry > now) break;  // Map is insertion-ordered; first non-expired ends pruning
         seenNonces.delete(nonce);
     }
-    while (seenNonces.size > NONCE_LRU_MAX) {
-        const first = seenNonces.keys().next().value;
-        seenNonces.delete(first);
-    }
+
 }
 
 function canonicalize(timestamp, nonce, method, path, bodyHashHex) {
@@ -98,6 +95,7 @@ function verify(secret, headers, method, path, body) {
         return { ok: false, code: 'signature_mismatch', message: 'unauthorized' };
     }
 
+    if (seenNonces.size >= NONCE_LRU_MAX) return { ok: false, code: 'nonce_capacity', message: 'retry later' };
     seenNonces.set(nonce, Date.now() + NONCE_TTL_MS);
     return { ok: true };
 }

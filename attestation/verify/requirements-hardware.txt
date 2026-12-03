@@ -1,0 +1,3 @@
+# Tested direct dependencies; lock transitive dependencies for deployment.
+cryptography==46.0.4
+pyOpenSSL==25.3.0

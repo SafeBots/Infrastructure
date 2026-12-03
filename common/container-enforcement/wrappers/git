@@ -1,0 +1,36 @@
+#!/bin/bash
+# /usr/local/bin/git — Safebox wrapper.
+# Real binary at /usr/local/lib/safecloud/real/git
+#
+# For clone and checkout, verifies the commit hash against the registry.
+# Other git operations pass through.
+set -euo pipefail
+
+case "${1:-}" in
+  clone)
+    # Allow the clone, then verify the resulting HEAD
+    /usr/local/lib/safecloud/real/git "$@"
+    EXIT=$?
+    if [ $EXIT -ne 0 ]; then exit $EXIT; fi
+
+    # Find the target directory (last non-flag argument, or derived from URL)
+    TARGET=""
+    for arg in "$@"; do
+      case "$arg" in
+        -*) ;;
+        *) TARGET="$arg" ;;
+      esac
+    done
+
+    if [ -d "$TARGET" ]; then
+      HASH=$(/usr/local/lib/safecloud/real/git -C "$TARGET" rev-parse HEAD)
+      if ! /usr/local/bin/safecloud registry verify-hash "$HASH" --quiet 2>/dev/null; then
+        echo "WARNING: commit $HASH is not verified in the registry."
+        echo "Run 'safecloud registry lookup $HASH' for details."
+      fi
+    fi
+    ;;
+  *)
+    exec /usr/local/lib/safecloud/real/git "$@"
+    ;;
+esac

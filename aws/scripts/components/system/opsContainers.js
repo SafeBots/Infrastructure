@@ -490,12 +490,259 @@ function handleList() {
     return { status: 'ok', data: { containers } };
 }
 
+// ── Template snapshot ────────────────────────────────────────────────────────
+//
+// POST /containers/snapshot — snapshot a running container's ZFS datasets
+// as a named template. The container stays running.
+//
+//   { containerName: "discourse-base", templateName: "discourse-v3.4" }
+//
+// The snapshot covers all ZFS volumes declared on the container. After
+// snapshot, /containers/clone can create new containers from it in seconds.
+
+async function handleSnapshot(body) {
+    if (!body || typeof body !== 'object') throw new BadRequest('body must be a JSON object');
+    const name = body.containerName;
+    if (typeof name !== 'string' || !CONTAINER_NAME_RE.test(name)) {
+        throw new BadRequest('containerName invalid');
+    }
+    const templateName = body.templateName;
+    if (typeof templateName !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(templateName)) {
+        throw new BadRequest('templateName must match ^[a-z0-9][a-z0-9._-]{0,63}$');
+    }
+
+    const cfg = readConfigFile();
+    if (!cfg[name]) {
+        return { status: 'error', code: 'NOT_FOUND',
+            message: `container '${name}' not declared` };
+    }
+
+    const volumes = cfg[name].zfsVolumes || {};
+    const snapshots = [];
+
+    // Snapshot each ZFS volume declared on the container
+    for (const [label, dataset] of Object.entries(volumes)) {
+        const snapName = `${dataset}@${templateName}`;
+        try {
+            await runSudo('/usr/sbin/zfs', ['snapshot', snapName], 30000);
+            snapshots.push({ label, dataset, snapshot: snapName });
+        } catch (e) {
+            // If snapshot already exists, that's fine — idempotent
+            if (e.message && e.message.includes('already exists')) {
+                snapshots.push({ label, dataset, snapshot: snapName, existed: true });
+            } else {
+                return { status: 'error', code: 'SNAPSHOT_FAILED',
+                    message: `failed to snapshot ${dataset}: ${e.message.slice(0, 512)}` };
+            }
+        }
+    }
+
+    // Also snapshot the container's root dataset if it exists
+    // (the Docker overlay or container filesystem)
+    const rootDataset = `safebox/containers/${name}`;
+    const rootSnap = `${rootDataset}@${templateName}`;
+    try {
+        await runSudo('/usr/sbin/zfs', ['snapshot', rootSnap], 30000);
+        snapshots.push({ label: '_root', dataset: rootDataset, snapshot: rootSnap });
+    } catch (e) {
+        if (e.message && e.message.includes('already exists')) {
+            snapshots.push({ label: '_root', dataset: rootDataset, snapshot: rootSnap, existed: true });
+        }
+        // Not fatal if root dataset doesn't exist as ZFS — Docker may manage it differently
+    }
+
+    // Write template metadata
+    const templateMeta = {
+        templateName,
+        sourceContainer: name,
+        sourceImage: cfg[name].imagePattern,
+        imageRef: (readMeta(name) || {}).imageRef || null,
+        createdAt: Math.floor(Date.now() / 1000),
+        snapshots,
+        config: {
+            imagePattern: cfg[name].imagePattern,
+            allowedActions: cfg[name].allowedActions,
+            runUser: cfg[name].runUser,
+            zfsVolumes: cfg[name].zfsVolumes,
+            defaultCommands: cfg[name].defaultCommands,
+        },
+    };
+    const tmplDir = path.join(CONTAINERS_META_DIR, '_templates');
+    fs.mkdirSync(tmplDir, { recursive: true, mode: 0o750 });
+    const tmplPath = path.join(tmplDir, templateName + '.json');
+    const tmp = tmplPath + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(templateMeta, null, 2) + '\n', { mode: 0o640 });
+    fs.renameSync(tmp, tmplPath);
+
+    return {
+        status: 'ok',
+        data: {
+            templateName,
+            sourceContainer: name,
+            snapshots,
+            note: 'Template ready. Use POST /containers/clone to create instances.',
+        },
+    };
+}
+
+// ── Clone from template ─────────────────────────────────────────────────────
+//
+// POST /containers/clone — create a new container by ZFS-cloning an
+// existing template snapshot. The clone is copy-on-write: instant creation,
+// zero additional disk until it diverges from the template.
+//
+//   { templateName: "discourse-v3.4",
+//     containerName: "discourse-forum-abc",
+//     configOverrides: { "DISCOURSE_HOSTNAME": "abc.example.com",
+//                        "DISCOURSE_SMTP_ADDRESS": "smtp-proxy.local" } }
+//
+// configOverrides are written to /opt/safebox/config/overrides.env inside
+// the cloned filesystem. The app reads them on startup.
+
+async function handleClone(body) {
+    if (!body || typeof body !== 'object') throw new BadRequest('body must be a JSON object');
+    const templateName = body.templateName;
+    if (typeof templateName !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(templateName)) {
+        throw new BadRequest('templateName invalid');
+    }
+    const name = body.containerName;
+    if (typeof name !== 'string' || !CONTAINER_NAME_RE.test(name)) {
+        throw new BadRequest('containerName must match ^[a-z0-9-]{1,40}$');
+    }
+    if (name === '_host' || name.startsWith('_')) {
+        throw new BadRequest('containerName must not start with "_"');
+    }
+
+    // Load template metadata
+    const tmplPath = path.join(CONTAINERS_META_DIR, '_templates', templateName + '.json');
+    let tmpl;
+    try { tmpl = JSON.parse(fs.readFileSync(tmplPath, 'utf8')); }
+    catch (e) {
+        return { status: 'error', code: 'TEMPLATE_NOT_FOUND',
+            message: `template '${templateName}' not found` };
+    }
+
+    const cfg = readConfigFile();
+    if (cfg[name]) {
+        return { status: 'error', code: 'ALREADY_EXISTS',
+            message: `container '${name}' already declared` };
+    }
+
+    // Clone each ZFS snapshot to the new container's datasets
+    const clonedVolumes = {};
+    const clones = [];
+    for (const snap of tmpl.snapshots) {
+        const targetDataset = snap.dataset.replace(tmpl.sourceContainer, name);
+        try {
+            await runSudo('/usr/sbin/zfs', ['clone', snap.snapshot, targetDataset], 30000);
+            clones.push({ source: snap.snapshot, target: targetDataset });
+            if (snap.label !== '_root') {
+                clonedVolumes[snap.label] = targetDataset;
+            }
+        } catch (e) {
+            // Rollback clones on failure
+            for (const c of clones) {
+                await runSudo('/usr/sbin/zfs', ['destroy', c.target], 10000).catch(() => {});
+            }
+            return { status: 'error', code: 'CLONE_FAILED',
+                message: `failed to clone ${snap.snapshot}: ${e.message.slice(0, 512)}` };
+        }
+    }
+
+    // Write config overrides into the cloned filesystem
+    const overrides = body.configOverrides || {};
+    if (Object.keys(overrides).length > 0) {
+        // Find the root clone's mountpoint
+        const rootClone = clones.find(c => c.source.includes('@') && c.source.split('/').pop().startsWith(tmpl.sourceContainer));
+        if (rootClone) {
+            try {
+                const result = await runSudo('/usr/sbin/zfs', ['get', '-H', '-o', 'value', 'mountpoint', rootClone.target], 10000);
+                const mountpoint = result.stdout.trim();
+                if (mountpoint && mountpoint !== '-' && mountpoint !== 'none') {
+                    const overrideDir = path.join(mountpoint, 'opt', 'safebox', 'config');
+                    fs.mkdirSync(overrideDir, { recursive: true, mode: 0o750 });
+                    const envLines = Object.entries(overrides)
+                        .map(([k, v]) => `${k}=${v}`)
+                        .join('\n') + '\n';
+                    fs.writeFileSync(
+                        path.join(overrideDir, 'overrides.env'),
+                        envLines,
+                        { mode: 0o640 }
+                    );
+                }
+            } catch (e) {
+                // Non-fatal — overrides can be injected after start
+            }
+        }
+    }
+
+    // Now create the container declaration using the template's config
+    const imageRef = tmpl.imageRef || 'safebox-app-' + templateName.split('-')[0] + ':latest';
+    const createBody = {
+        containerName: name,
+        imagePattern: tmpl.config.imagePattern,
+        imageRef: imageRef,
+        allowedActions: tmpl.config.allowedActions || ['start', 'stop', 'status', 'restart'],
+        runUser: tmpl.config.runUser,
+        zfsVolumes: Object.keys(clonedVolumes).length > 0 ? clonedVolumes : tmpl.config.zfsVolumes,
+        defaultCommands: tmpl.config.defaultCommands,
+    };
+
+    // Run the standard create flow (keyd, instance, container)
+    const createResult = await handleCreate(createBody);
+
+    if (createResult.status !== 'ok') {
+        // Cleanup clones on create failure
+        for (const c of clones) {
+            await runSudo('/usr/sbin/zfs', ['destroy', c.target], 10000).catch(() => {});
+        }
+        return createResult;
+    }
+
+    // Write clone metadata alongside the container metadata
+    const cloneMeta = readMeta(name) || {};
+    cloneMeta.clonedFrom = templateName;
+    cloneMeta.clonedAt = Math.floor(Date.now() / 1000);
+    cloneMeta.configOverrides = overrides;
+    cloneMeta.clones = clones;
+    writeMeta(name, cloneMeta);
+
+    return {
+        status: 'ok',
+        data: {
+            ...createResult.data,
+            clonedFrom: templateName,
+            clones: clones.length,
+            configOverrides: Object.keys(overrides),
+            note: 'Container cloned from template. ZFS copy-on-write — zero additional disk until divergence.',
+        },
+    };
+}
+
+// ── List templates ──────────────────────────────────────────────────────────
+
+function handleListTemplates() {
+    const tmplDir = path.join(CONTAINERS_META_DIR, '_templates');
+    if (!fs.existsSync(tmplDir)) return { status: 'ok', data: { templates: [] } };
+
+    const files = fs.readdirSync(tmplDir).filter(f => f.endsWith('.json'));
+    const templates = files.map(f => {
+        try { return JSON.parse(fs.readFileSync(path.join(tmplDir, f), 'utf8')); }
+        catch { return null; }
+    }).filter(Boolean);
+
+    return { status: 'ok', data: { templates } };
+}
+
 // ── Router ───────────────────────────────────────────────────────────────────
 
 async function handle(method, pathname, body) {
-    if (method === 'POST' && pathname === '/containers/create')  return await handleCreate(body);
-    if (method === 'POST' && pathname === '/containers/destroy') return await handleDestroy(body);
-    if (method === 'GET'  && pathname === '/containers')         return handleList();
+    if (method === 'POST' && pathname === '/containers/create')   return await handleCreate(body);
+    if (method === 'POST' && pathname === '/containers/destroy')  return await handleDestroy(body);
+    if (method === 'POST' && pathname === '/containers/snapshot') return await handleSnapshot(body);
+    if (method === 'POST' && pathname === '/containers/clone')    return await handleClone(body);
+    if (method === 'GET'  && pathname === '/containers')          return handleList();
+    if (method === 'GET'  && pathname === '/containers/templates') return handleListTemplates();
     return { status: 'error', code: 'NOT_FOUND',
         message: 'no such /containers endpoint', _http: 404 };
 }
@@ -505,4 +752,5 @@ module.exports = {
     INSTANCE_UID_MIN, INSTANCE_UID_MAX,
     _runWrapper: runWrapper, _allocateInstanceUid: allocateInstanceUid,
     _writeTenantConfig: writeTenantConfig, _removeTenantConfig: removeTenantConfig,
+    _handleSnapshot: handleSnapshot, _handleClone: handleClone,
 };

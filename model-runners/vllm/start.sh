@@ -74,6 +74,34 @@ fi
 log "Model path: $MODEL_PATH"
 log "Tensor parallel: $TP_SIZE  Max model len: $MAX_MODEL_LEN  dtype: $DTYPE"
 
+# ─── Inference isolation ──────────────────────────────────────────────
+# Cross-request side channels: vLLM's prefix caching and batch sizing can
+# leak information between requests on the same instance. Two mitigations:
+#
+# 1. Disable prefix caching by default. This prevents the KV cache message
+#    board channel where one agent embeds a signal in cached values that
+#    another agent reads. Per-tenant Context Modules (precomputed KV caches
+#    on ZFS) are not affected — they are loaded per-container, not shared
+#    via vLLM's prefix cache.
+#
+# 2. Monitor models (judge/verify policy modules) MUST run on a separate
+#    inference instance from the models they evaluate. If a policy model
+#    and the model it judges share a vLLM process, the step-sizing side
+#    channel lets them collude (the judged model signals "not a honeypot"
+#    via batch size). The fix is a separate container for the monitor —
+#    see docs/INFERENCE-ISOLATION.md.
+#
+# Set SAFEBOX_ALLOW_PREFIX_CACHE=true to re-enable prefix caching for
+# single-tenant instances where the side channel is acceptable.
+DISABLE_PREFIX_CACHE="${SAFEBOX_ALLOW_PREFIX_CACHE:-}"
+if [ "$DISABLE_PREFIX_CACHE" != "true" ]; then
+    VLLM_PREFIX_CACHE_FLAG="--no-enable-prefix-caching"
+    log "Prefix caching disabled (inference isolation)"
+else
+    VLLM_PREFIX_CACHE_FLAG=""
+    log "WARNING: Prefix caching enabled — ensure single-tenant use"
+fi
+
 # ─── Build the vLLM command ───────────────────────────────────────────
 VLLM_CMD=(
     "vllm" "serve" "$MODEL_PATH"
@@ -86,6 +114,7 @@ VLLM_CMD=(
     "--port" "8000"
     "--disable-log-requests"
 )
+[ -n "$VLLM_PREFIX_CACHE_FLAG" ] && VLLM_CMD+=("$VLLM_PREFIX_CACHE_FLAG")
 [ -n "$QUANTIZATION" ] && VLLM_CMD+=("--quantization" "$QUANTIZATION")
 [ "$TRUST_REMOTE_CODE" = "true" ] && VLLM_CMD+=("--trust-remote-code")
 [ "$ENFORCE_EAGER"     = "true" ] && VLLM_CMD+=("--enforce-eager")

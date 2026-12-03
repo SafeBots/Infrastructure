@@ -13,7 +13,7 @@ variable "ami_id" {
 variable "instance_type" {
   description = "EC2 instance type. Must be Nitro (for NitroTPM). Confidential compute (on by default) requires m6a/c6a/r6a; set skip_confidential_compute = true for non-SEV types."
   type        = string
-  default     = "m5.xlarge"
+  default     = "m6a.xlarge"  # SEV-SNP capable (primary attestation path)
 }
 
 variable "subnet_id" {

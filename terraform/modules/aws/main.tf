@@ -12,7 +12,7 @@ terraform {
 
 variable "region"        { type = string  default = "us-east-1" }
 variable "ami_id"        { type = string  description = "Registered Safebox NixOS AMI (from nix build .#ami)" }
-variable "instance_type" { type = string  default = "m6i.xlarge" }  # Nitro, TPM-capable
+variable "instance_type" { type = string  default = "m6a.xlarge" }  # SEV-SNP capable (primary attestation path)
 variable "data_volume_gb" { type = number default = 200 }
 variable "subnet_id"     { type = string }
 

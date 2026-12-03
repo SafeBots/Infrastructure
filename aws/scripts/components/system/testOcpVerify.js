@@ -25,14 +25,8 @@ function generateTestKeypair() {
 }
 
 function signClaim(claim, privateKeyDer) {
-    const canonical = ocpVerify.canonicalize({
-        ocp: claim.ocp,
-        iss: claim.iss,
-        sub: claim.sub,
-        stm: claim.stm,
-        nbf: claim.nbf,
-        exp: claim.exp,
-    });
+    const { sig, ...unsigned } = claim;
+    const canonical = ocpVerify.canonicalize({ ...unsigned, key: [...claim.key].sort() });
     return crypto.sign('sha256', Buffer.from(canonical), {
         key: privateKeyDer,
         format: 'der',
@@ -54,8 +48,9 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     };
     Object.assign(claim, overrides || {});
 
+    claim.key = [...keys];
+
     for (let i = 0; i < keys.length; i++) {
-        claim.key.push(keys[i]);
         claim.sig.push(signClaim(claim, privateKeys[i]));
     }
     return claim;
@@ -63,6 +58,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
+async function main() {
 // Test 1: 2 valid signatures, threshold 2 → pass
 {
     const kp1 = generateTestKeypair();
@@ -70,7 +66,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     const claim = makeClaim(null, [kp1.publicKey, kp2.publicKey], [kp1.privateKey, kp2.privateKey]);
     const trusted = new Set([kp1.publicKey, kp2.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 2, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 2, trusted);
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.validSigners, 2);
     assert.strictEqual(result.signers.length, 2);
@@ -85,7 +81,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     const claim = makeClaim(null, [kp1.publicKey, kp2.publicKey], [kp1.privateKey, kp2.privateKey]);
     const trusted = new Set([kp1.publicKey, kp2.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 3, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 3, trusted);
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.code, 'INSUFFICIENT_SIGNERS');
     testCount++;
@@ -97,13 +93,10 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     const kp1 = generateTestKeypair();
     const kp2 = generateTestKeypair();
     const kpBogus = generateTestKeypair();
-    const claim = makeClaim(null, [kp1.publicKey], [kp1.privateKey]);
-    // Add a second key with an invalid signature (signed by a different key)
-    claim.key.push(kp2.publicKey);
-    claim.sig.push(signClaim(claim, kpBogus.privateKey));
+    const claim = makeClaim(null, [kp1.publicKey, kp2.publicKey], [kp1.privateKey, kpBogus.privateKey]);
     const trusted = new Set([kp1.publicKey, kp2.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.validSigners, 1);
     testCount++;
@@ -115,12 +108,10 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     const kp1 = generateTestKeypair();
     const kp2 = generateTestKeypair();
     const kpBogus = generateTestKeypair();
-    const claim = makeClaim(null, [kp1.publicKey], [kp1.privateKey]);
-    claim.key.push(kp2.publicKey);
-    claim.sig.push(signClaim(claim, kpBogus.privateKey));
+    const claim = makeClaim(null, [kp1.publicKey, kp2.publicKey], [kp1.privateKey, kpBogus.privateKey]);
     const trusted = new Set([kp1.publicKey, kp2.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 2, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 2, trusted);
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.code, 'INSUFFICIENT_SIGNERS');
     testCount++;
@@ -133,11 +124,11 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     const claim = makeClaim(null, [kp1.publicKey, kp1.publicKey], [kp1.privateKey, kp1.privateKey]);
     const trusted = new Set([kp1.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.validSigners, 1, 'duplicate key should count as 1');
 
-    const result2 = ocpVerify.verifyThreshold(claim, 2, trusted);
+    const result2 = await ocpVerify.verifyThreshold(claim, 2, trusted);
     assert.strictEqual(result2.ok, false, 'duplicate key should not satisfy threshold of 2');
     testCount++;
     console.log('✓ duplicate signer counts as 1');
@@ -153,7 +144,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     });
     const trusted = new Set([kp1.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.code, 'EXPIRED');
     testCount++;
@@ -170,7 +161,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     });
     const trusted = new Set([kp1.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.code, 'NOT_YET_VALID');
     testCount++;
@@ -185,7 +176,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     claim.stm.value = 'tampered';
     const trusted = new Set([kp1.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, false);
     testCount++;
     console.log('✓ tampered claim → signature fails');
@@ -206,11 +197,11 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     };
     const trusted = new Set();
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.code, 'EMPTY_SIGNERS');
 
-    const vResult = ocpVerify.verify(claim);
+    const vResult = await ocpVerify.verify(claim);
     assert.strictEqual(vResult.ok, false);
     testCount++;
     console.log('✓ empty key/sig arrays → reject');
@@ -258,11 +249,11 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     // Only trust the first key
     const trusted = new Set([kpTrusted.publicKey]);
 
-    const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.validSigners, 1, 'untrusted key should not count');
 
-    const result2 = ocpVerify.verifyThreshold(claim, 2, trusted);
+    const result2 = await ocpVerify.verifyThreshold(claim, 2, trusted);
     assert.strictEqual(result2.ok, false, 'should not reach 2 with only 1 trusted');
     testCount++;
     console.log('✓ untrusted key does not count toward threshold');
@@ -280,7 +271,7 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     const trusted = new Set([kp1.publicKey, kp2.publicKey, kp3.publicKey]);
 
     // Exactly 3 signers, threshold 3
-    const result = ocpVerify.verifyThreshold(claim, 3, trusted);
+    const result = await ocpVerify.verifyThreshold(claim, 3, trusted);
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.validSigners, 3);
     testCount++;
@@ -339,3 +330,6 @@ function makeClaim(stm, keys, privateKeys, overrides) {
 // ── Summary ─────────────────────────────────────────────────────────────────
 
 console.log(`\nAll ${testCount} tests passed`);
+
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

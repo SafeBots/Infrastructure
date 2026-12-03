@@ -19,9 +19,9 @@ function assert(condition, msg) {
   if (!condition) throw new Error('Assertion failed: ' + msg);
 }
 
-function test(name, fn) {
+async function test(name, fn) {
   try {
-    fn();
+    await fn();
     console.log('✓ ' + name);
     passed++;
   } catch (err) {
@@ -49,14 +49,8 @@ function generateP256() {
 }
 
 function signClaim(claim, privateKeyDer) {
-  const canonical = ocpVerify.canonicalize({
-    ocp: claim.ocp,
-    iss: claim.iss,
-    sub: claim.sub,
-    stm: claim.stm,
-    nbf: claim.nbf,
-    exp: claim.exp,
-  });
+  const { sig, ...unsigned } = claim;
+    const canonical = ocpVerify.canonicalize({ ...unsigned, key: [...claim.key].sort() });
   return crypto.sign('sha256', Buffer.from(canonical), {
     key: privateKeyDer,
     format: 'der',
@@ -77,8 +71,8 @@ function makeClaim(stm, keys, privateKeys, overrides) {
     exp: nowSec + 3600,
   };
   Object.assign(claim, overrides || {});
+  claim.key = [...keys];
   for (let i = 0; i < keys.length; i++) {
-    claim.key.push(keys[i]);
     claim.sig.push(signClaim(claim, privateKeys[i]));
   }
   return claim;
@@ -88,25 +82,26 @@ function makeClaim(stm, keys, privateKeys, overrides) {
 
 // 1. Valid HMAC but no OCP claim: HMAC auth passes, but OCP verification
 //    rejects the absent claim — the governance gate catches it.
-test('1. Valid HMAC but no OCP claim → governance gate rejects', function () {
+async function main() {
+await test('1. Valid HMAC but no OCP claim → governance gate rejects', async function () {
   const hmacSecret = crypto.randomBytes(32);
   const headers = auth.sign(hmacSecret, 'POST', '/api/test', '{}');
   const hmacResult = auth.verify(hmacSecret, headers, 'POST', '/api/test', '{}');
   assert(hmacResult.ok === true, 'HMAC should pass');
 
   // No OCP claim — governance verification must reject
-  const ocpNull = ocpVerify.verify(null);
+  const ocpNull = await ocpVerify.verify(null);
   assert(ocpNull.ok === false, 'null claim must be rejected');
 
-  const ocpUndefined = ocpVerify.verify(undefined);
+  const ocpUndefined = await ocpVerify.verify(undefined);
   assert(ocpUndefined.ok === false, 'undefined claim must be rejected');
 
-  const ocpEmpty = ocpVerify.verifyThreshold(null, 1, new Set());
+  const ocpEmpty = await ocpVerify.verifyThreshold(null, 1, new Set());
   assert(ocpEmpty.ok === false, 'null claim in verifyThreshold must be rejected');
 });
 
 // 2. Valid HMAC + forged OCP claim: signed by a key NOT in the trusted set.
-test('2. Forged OCP claim: signed by untrusted key → verifyThreshold rejects', function () {
+await test('2. Forged OCP claim: signed by untrusted key → verifyThreshold rejects', async function () {
   const hmacSecret = crypto.randomBytes(32);
   const headers = auth.sign(hmacSecret, 'POST', '/api/test', '{}');
   const hmacResult = auth.verify(hmacSecret, headers, 'POST', '/api/test', '{}');
@@ -118,25 +113,25 @@ test('2. Forged OCP claim: signed by untrusted key → verifyThreshold rejects',
   const claim = makeClaim(null, [kpForger.publicKey], [kpForger.privateKey]);
   const trusted = new Set([kpTrusted.publicKey]); // forger absent
 
-  const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+  const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
   assert(result.ok === false, 'forged claim must be rejected');
   assert(result.code === 'INSUFFICIENT_SIGNERS', 'expected INSUFFICIENT_SIGNERS, got ' + result.code);
 });
 
 // 3. Valid HMAC + insufficient signers: 1 signer when threshold requires 2.
-test('3. Insufficient signers: 1 of 2 required → rejected', function () {
+await test('3. Insufficient signers: 1 of 2 required → rejected', async function () {
   const kp = generateTestKeypair();
   const claim = makeClaim(null, [kp.publicKey], [kp.privateKey]);
   const trusted = new Set([kp.publicKey]);
 
-  const result = ocpVerify.verifyThreshold(claim, 2, trusted);
+  const result = await ocpVerify.verifyThreshold(claim, 2, trusted);
   assert(result.ok === false, 'insufficient signers must be rejected');
   assert(result.code === 'INSUFFICIENT_SIGNERS', 'expected INSUFFICIENT_SIGNERS');
 });
 
 // 4. Wrong operation: claimHash of the authorized operation differs from
 //    the actual operation being attempted.
-test('4. Wrong operation: claimHash mismatch → unauthorized operation detected', function () {
+await test('4. Wrong operation: claimHash mismatch → unauthorized operation detected', async function () {
   const authorizedStm = { type: 'container', action: 'create', imageHash: 'sha256:abc123' };
   const attemptedStm = { type: 'container', action: 'destroy', imageHash: 'sha256:abc123' };
 
@@ -152,7 +147,7 @@ test('4. Wrong operation: claimHash mismatch → unauthorized operation detected
 });
 
 // 5. Replay expired OCP claim: exp in the past → rejected.
-test('5. Expired OCP claim → rejected', function () {
+await test('5. Expired OCP claim → rejected', async function () {
   const kp = generateTestKeypair();
   const nowSec = Math.floor(Date.now() / 1000);
   const claim = makeClaim(null, [kp.publicKey], [kp.privateKey], {
@@ -161,35 +156,35 @@ test('5. Expired OCP claim → rejected', function () {
   });
   const trusted = new Set([kp.publicKey]);
 
-  const result = ocpVerify.verifyThreshold(claim, 1, trusted);
+  const result = await ocpVerify.verifyThreshold(claim, 1, trusted);
   assert(result.ok === false, 'expired claim must be rejected');
   assert(result.code === 'EXPIRED', 'expected EXPIRED, got ' + result.code);
 });
 
 // 6. OCP claim signed by removed key: key is trusted at signing time,
 //    then removed from the trust set before verification.
-test('6. Claim signed by removed key → rejected after removal', function () {
+await test('6. Claim signed by removed key → rejected after removal', async function () {
   const kp = generateTestKeypair();
   const trusted = new Set([kp.publicKey]);
 
   const claim = makeClaim(null, [kp.publicKey], [kp.privateKey]);
 
   // Verify while key is still trusted — should pass
-  const result1 = ocpVerify.verifyThreshold(claim, 1, trusted);
+  const result1 = await ocpVerify.verifyThreshold(claim, 1, trusted);
   assert(result1.ok === true, 'should pass while key is trusted');
 
   // Remove the key from the trusted set
   trusted.delete(kp.publicKey);
 
   // Verify again — should fail
-  const result2 = ocpVerify.verifyThreshold(claim, 1, trusted);
+  const result2 = await ocpVerify.verifyThreshold(claim, 1, trusted);
   assert(result2.ok === false, 'should fail after key removal');
   assert(result2.code === 'INSUFFICIENT_SIGNERS', 'expected INSUFFICIENT_SIGNERS');
 });
 
 // 7. Shamir tampered shares: corrupt one share's y-value → reconstruction
 //    produces the wrong result.
-test('7. Shamir tampered shares → wrong reconstruction', function () {
+await test('7. Shamir tampered shares → wrong reconstruction', async function () {
   const secretData = crypto.randomBytes(32);
   const shares = shamir.split(secretData, 5, 3);
 
@@ -206,7 +201,7 @@ test('7. Shamir tampered shares → wrong reconstruction', function () {
 });
 
 // 8. Shamir insufficient shares: fewer than threshold → throws.
-test('8. Shamir insufficient shares → reconstruct throws', function () {
+await test('8. Shamir insufficient shares → reconstruct throws', async function () {
   const secretData = crypto.randomBytes(32);
   const shares = shamir.split(secretData, 5, 3);
 
@@ -222,7 +217,7 @@ test('8. Shamir insufficient shares → reconstruct throws', function () {
 
 // 9. ECIES tampered ciphertext: flip a byte in the ciphertext, decryption
 //    must fail (AES-GCM authentication failure).
-test('9. ECIES tampered ciphertext → GCM auth failure', function () {
+await test('9. ECIES tampered ciphertext → GCM auth failure', async function () {
   const recipient = generateP256();
   const plaintext = crypto.randomBytes(32);
   const envelope = succession.eciesEncrypt(recipient.publicKeySpki, plaintext);
@@ -247,7 +242,7 @@ test('9. ECIES tampered ciphertext → GCM auth failure', function () {
 });
 
 // 10. ECIES wrong recipient key: encrypt to key A, decrypt with key B → fail.
-test('10. ECIES wrong recipient key → decryption fails', function () {
+await test('10. ECIES wrong recipient key → decryption fails', async function () {
   const recipientA = generateP256();
   const recipientB = generateP256();
   const plaintext = crypto.randomBytes(32);
@@ -264,7 +259,7 @@ test('10. ECIES wrong recipient key → decryption fails', function () {
 });
 
 // 11. Delegation chain too deep: chain of 6 (MAX_CHAIN_DEPTH is 5) → rejected.
-test('11. Delegation chain too deep → verifyChain rejects', function () {
+await test('11. Delegation chain too deep → verifyChain rejects', async function () {
   // Create a chain of 6 dummy delegation objects (only length matters here)
   var chain = [];
   for (var i = 0; i < 6; i++) {
@@ -284,7 +279,7 @@ test('11. Delegation chain too deep → verifyChain rejects', function () {
 });
 
 // 12. Delegation expired in chain: a delegation with exp in the past → rejected.
-test('12. Delegation expired → verifyDelegation rejects', function () {
+await test('12. Delegation expired → verifyDelegation rejects', async function () {
   var nowSec = Math.floor(Date.now() / 1000);
   var expired = {
     ocp: 1,
@@ -305,7 +300,7 @@ test('12. Delegation expired → verifyDelegation rejects', function () {
 
 // 13. Delegation scope escalation: delegate scope is ["read"], attempting
 //     "write" → isOperationAllowed rejects.
-test('13. Delegation scope escalation → isOperationAllowed rejects', function () {
+await test('13. Delegation scope escalation → isOperationAllowed rejects', async function () {
   var scope = {
     operations: ['read'],
     maxBudget: {},
@@ -331,7 +326,7 @@ test('13. Delegation scope escalation → isOperationAllowed rejects', function 
 
 // 14. HMAC replay: sign and verify a request (consuming the nonce), then
 //     replay the exact same headers → nonce_reuse.
-test('14. HMAC replay → nonce_reuse', function () {
+await test('14. HMAC replay → nonce_reuse', async function () {
   var hmacSecret = crypto.randomBytes(32);
   var headers = auth.sign(hmacSecret, 'POST', '/api/test', '{"data":1}');
 
@@ -347,7 +342,7 @@ test('14. HMAC replay → nonce_reuse', function () {
 
 // 15. HMAC timestamp skew: set the timestamp 6 minutes in the past (beyond
 //     the 5-minute window) → timestamp_skew.
-test('15. HMAC timestamp skew → rejected', function () {
+await test('15. HMAC timestamp skew → rejected', async function () {
   var hmacSecret = crypto.randomBytes(32);
   var method = 'POST';
   var reqPath = '/api/test';
@@ -378,3 +373,6 @@ console.log('Results: ' + passed + ' passed, ' + failed + ' failed, ' + (passed 
 if (failed > 0) {
   process.exit(1);
 }
+
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

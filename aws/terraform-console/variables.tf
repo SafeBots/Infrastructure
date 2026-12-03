@@ -29,7 +29,7 @@ variable "console_instance_type" {
 variable "instance_type" {
   description = "EC2 instance type for the inner Safebox. Must be Nitro. Confidential compute (on by default) requires m6a/c6a/r6a; set skip_confidential_compute = true for non-SEV types."
   type        = string
-  default     = "m5.xlarge"
+  default     = "m6a.xlarge"  # SEV-SNP capable (primary attestation path)
 }
 
 variable "subnet_id" {

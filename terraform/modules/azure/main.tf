@@ -16,6 +16,37 @@ variable "data_disk_gb"   { type = number  default = 200 }
 
 provider "azurerm" { features {} }
 
+resource "azurerm_network_security_group" "safebox" {
+  name                = "safebox-nsg"
+  location            = var.location
+  resource_group_name = var.resource_group
+
+  # HTTPS + attestation challenge only. No SSH.
+  security_rule {
+    name                       = "allow-https"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_ranges    = ["443", "8443"]
+    source_address_prefix      = "*"
+    destination_address_prefix = "*"
+  }
+
+  security_rule {
+    name                       = "deny-all-inbound"
+    priority                   = 4096
+    direction                  = "Inbound"
+    access                     = "Deny"
+    protocol                   = "*"
+    source_port_range          = "*"
+    destination_port_range     = "*"
+    source_address_prefix      = "*"
+    destination_address_prefix = "*"
+  }
+}
+
 resource "azurerm_network_interface" "safebox" {
   name                = "safebox-nic"
   location            = var.location
@@ -25,6 +56,11 @@ resource "azurerm_network_interface" "safebox" {
     subnet_id                     = var.subnet_id
     private_ip_address_allocation = "Dynamic"
   }
+}
+
+resource "azurerm_network_interface_security_group_association" "safebox" {
+  network_interface_id      = azurerm_network_interface.safebox.id
+  network_security_group_id = azurerm_network_security_group.safebox.id
 }
 
 resource "azurerm_linux_virtual_machine" "safebox" {
@@ -42,7 +78,7 @@ resource "azurerm_linux_virtual_machine" "safebox" {
   os_disk {
     caching                          = "ReadWrite"
     storage_account_type             = "Premium_LRS"
-    security_encryption_type         = "VMGuestStateOnly"   # CVM disk security
+    security_encryption_type         = "DiskWithVMGuestState"   # Full CVM: encrypts OS disk + vTPM state
   }
 
   # No admin_ssh_key — Bug-5 zero-shell invariant. Azure requires either a

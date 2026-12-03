@@ -67,30 +67,22 @@ def sev_snp_measurement(ovmf: Path, kernel: Path, initrd: Path,
 
 
 def nitrotpm_pcrs(ami_components_dir: Path) -> dict:
-    """Derive the Attestable-AMI PCRs from the built AMI's measured components.
+    """Read AWS-emitted reference PCRs for the exact Attestable AMI.
 
-    AWS computes PCR4/PCR7/PCR12 at AMI-registration time. In the real pipeline
-    this reads AWS's emitted reference measurements. Here we hash the measured
-    component set the AMI build produced, in the documented PCR-extend order, so
-    the value is reproducible from the same inputs.
+    The file must come from the trusted build/registration pipeline, not the
+    guest. A guessed component hash is not equivalent to a real UEFI PCR.
     """
-    comp = ami_components_dir / "measured-components.json"
-    if not comp.exists():
-        sys.exit(f"ERROR: {comp} not found.\n"
-                 "       The AMI build must emit the measured-component list\n"
-                 "       (kernel, initrd, cmdline, boot config) for PCR derivation.")
-    components = json.loads(comp.read_text())
-    # PCR extend is a running hash: PCR_new = H(PCR_old || H(component)).
-    def extend(pcr: str, data: bytes) -> str:
-        return hashlib.sha384((bytes.fromhex(pcr) + hashlib.sha384(data).digest())).hexdigest()
-    pcrs = {}
-    for pcr_name, items in components.items():         # e.g. {"PCR4":[...], ...}
-        acc = "00" * 48                                # SHA-384 PCR bank
-        for item in items:
-            acc = extend(acc, Path(item).read_bytes() if Path(item).exists()
-                         else item.encode())
-        pcrs[pcr_name] = acc
-    return pcrs
+    path = ami_components_dir / "aws-reference-pcrs.json"
+    pcrs = json.loads(path.read_text())
+    if set(pcrs) != {"PCR4", "PCR7", "PCR12"}:
+        sys.exit("ERROR: AWS reference PCR4/PCR7/PCR12 required")
+    try:
+        vals = [bytes.fromhex(pcrs[k]) for k in ("PCR4", "PCR7", "PCR12")]
+        if len({len(v) for v in vals}) != 1 or any(len(v) not in (32,48,64) or not any(v) for v in vals):
+            raise ValueError("invalid PCR bank")
+    except (ValueError, TypeError) as e:
+        sys.exit(f"ERROR: invalid AWS reference PCRs: {e}")
+    return {k:v.hex() for k,v in zip(("PCR4","PCR7","PCR12"),vals)}
 
 
 def main() -> None:

@@ -13,8 +13,41 @@ variable "compartment_ocid" { type = string }
 variable "availability_domain" { type = string }
 variable "subnet_ocid"      { type = string }
 variable "image_ocid"       { type = string  description = "Safebox NixOS custom image (from nix build .#oci)" }
-variable "shape"            { type = string  default = "VM.Standard.E4.Flex" } # AMD, SEV-capable
+variable "shape"            { type = string  default = "VM.Standard.E5.Flex" } # AMD SEV-SNP capable
 variable "data_volume_gb"   { type = number default = 200 }
+
+resource "oci_core_network_security_group" "safebox" {
+  compartment_id = var.compartment_ocid
+  vcn_id         = data.oci_core_subnet.safebox.vcn_id
+  display_name   = "safebox-nsg"
+}
+
+data "oci_core_subnet" "safebox" {
+  subnet_id = var.subnet_ocid
+}
+
+# HTTPS + attestation challenge only. No SSH.
+resource "oci_core_network_security_group_security_rule" "https" {
+  network_security_group_id = oci_core_network_security_group.safebox.id
+  direction                 = "INGRESS"
+  protocol                  = "6"   # TCP
+  source                    = "0.0.0.0/0"
+  source_type               = "CIDR_BLOCK"
+  tcp_options {
+    destination_port_range { min = 443  max = 443 }
+  }
+}
+
+resource "oci_core_network_security_group_security_rule" "challenge" {
+  network_security_group_id = oci_core_network_security_group.safebox.id
+  direction                 = "INGRESS"
+  protocol                  = "6"
+  source                    = "0.0.0.0/0"
+  source_type               = "CIDR_BLOCK"
+  tcp_options {
+    destination_port_range { min = 8443  max = 8443 }
+  }
+}
 
 resource "oci_core_instance" "safebox" {
   compartment_id      = var.compartment_ocid
@@ -39,6 +72,7 @@ resource "oci_core_instance" "safebox" {
   create_vnic_details {
     subnet_id        = var.subnet_ocid
     assign_public_ip = false
+    nsg_ids          = [oci_core_network_security_group.safebox.id]
   }
 
   # No SSH key in metadata — Bug-5 zero-shell invariant.

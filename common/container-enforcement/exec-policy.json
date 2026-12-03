@@ -1,0 +1,242 @@
+{
+  "_comment": "Binary execution whitelist for Safebox containers. Lives at /etc/safebox/exec-policy.json on the read-only root. Only the system service (UID safecloud) manages this file at build/deploy time. App code (UID app) cannot modify it.",
+
+  "globalRules": {
+    "blockNetworkUrls": true,
+    "blockShellExec": true
+  },
+
+  "binaries": {
+    "/usr/local/bin/node": {
+      "_comment": "Node.js itself — for child workers and fork(). Restricted to app code and installed packages.",
+      "allowedPaths": ["/app/", "/var/safecloud/packages/", "/usr/local/lib/safecloud/"]
+    },
+
+    "/usr/bin/ffmpeg": {
+      "_comment": "Media transcoding. Restricted to app data directories. Network sources and lavfi blocked.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedFlags": [
+        "-f lavfi",
+        "-filter_complex_script",
+        "-dump",
+        "-hex"
+      ],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "^tcp://",
+        "^udp://",
+        "^rtmp://",
+        "^rtsp://",
+        "^data:",
+        "movie=",
+        "amovie=",
+        "smptebars",
+        "testsrc",
+        "nullsrc",
+        "pipe:",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/ffprobe": {
+      "_comment": "Media inspection. Same path and pattern restrictions as ffmpeg.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "^tcp://",
+        "^udp://",
+        "^rtmp://",
+        "^rtsp://",
+        "pipe:",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/convert": {
+      "_comment": "ImageMagick convert. No delegates that reach the network, no reading outside allowed paths.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedFlags": [
+        "-write",
+        "-delete"
+      ],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "ephemeral:",
+        "msl:",
+        "mvg:",
+        "url:",
+        "label:@",
+        "caption:@",
+        "text:@",
+        "fd:",
+        "pipe:",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/identify": {
+      "_comment": "ImageMagick identify — inspection only.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedPatterns": [
+        "^https?://",
+        "ephemeral:",
+        "msl:",
+        "mvg:",
+        "url:",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/magick": {
+      "_comment": "ImageMagick 7 unified binary. Same rules as convert.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedFlags": [
+        "-write",
+        "-delete"
+      ],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "ephemeral:",
+        "msl:",
+        "mvg:",
+        "url:",
+        "label:@",
+        "caption:@",
+        "text:@",
+        "fd:",
+        "pipe:",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/chromium": {
+      "_comment": "Headless Chromium for PDF generation and screenshots. No network, only local file:// URLs.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "^data:",
+        "--remote-debugging",
+        "--disable-web-security",
+        "--allow-file-access-from-files",
+        "--disable-features=IsolateOrigins",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/chromium-browser": {
+      "_comment": "Alias for chromium on some distros.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "^data:",
+        "--remote-debugging",
+        "--disable-web-security",
+        "--allow-file-access-from-files",
+        "--disable-features=IsolateOrigins",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/wkhtmltopdf": {
+      "_comment": "HTML to PDF. No network fetching, local files only.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedPatterns": [
+        "^https?://",
+        "^ftp://",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/pdftk": {
+      "_comment": "PDF toolkit — merge, split, watermark. File paths only.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"]
+    },
+
+    "/usr/bin/gs": {
+      "_comment": "Ghostscript — PDF compression, conversion. Restricted to data dirs.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedFlags": [
+        "-dNOSAFER"
+      ],
+      "blockedPatterns": [
+        "^https?://",
+        "pipe:",
+        "%pipe%",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/etc/",
+        "/run/"
+      ]
+    },
+
+    "/usr/bin/zip": {
+      "_comment": "Archive creation. Restricted to data dirs.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"]
+    },
+
+    "/usr/bin/unzip": {
+      "_comment": "Archive extraction. Restricted to data dirs.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"]
+    },
+
+    "/usr/bin/tar": {
+      "_comment": "Archive creation/extraction. Restricted to data dirs.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"],
+      "blockedPatterns": [
+        "^https?://",
+        "--to-command",
+        "--use-compress-program",
+        "--checkpoint-action=exec"
+      ]
+    },
+
+    "/usr/bin/gzip": {
+      "_comment": "Compression.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"]
+    },
+
+    "/usr/bin/gunzip": {
+      "_comment": "Decompression.",
+      "allowedPaths": ["/data/uploads/", "/data/cache/", "/tmp/safebox/"]
+    }
+  }
+}

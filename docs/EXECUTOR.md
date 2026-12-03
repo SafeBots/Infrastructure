@@ -223,27 +223,34 @@ The credential enters the System Component's memory for the duration of the API 
 
 ## Org key encryption at rest
 
-Org credentials (API keys, OAuth tokens, cloud IAM credentials, bearer-to-real-key mappings) are encrypted at rest and decrypted only at the moment of use. The encryption follows the existing HKDF key tree.
+Org credentials (API keys, OAuth tokens, cloud IAM credentials, bearer-to-real-key mappings) are encrypted at rest and decrypted only at the moment of use. Credential decryption requires cooperation between the Executor and the Org Safebox — neither can decrypt alone. See `SAFEBOXES-PLAN.md` § "Two-Party Credential Decryption" for the full design.
 
 ### Key hierarchy
 
 ```
-TPM-sealed master seed (32 bytes, generated on first boot)
+Executor: TPM-sealed master seed (32 bytes)
   │
-  ├── HKDF(master, "safebox-console-org-alpha-v1") → org-alpha's key
-  │     │
-  │     ├── Encrypts org-alpha's AWS credentials (AES-256-GCM)
-  │     ├── Encrypts org-alpha's OAuth tokens
-  │     ├── Encrypts org-alpha's third-party API keys
-  │     ├── Encrypts org-alpha's bearer-to-real-key mappings
-  │     ├── HMAC key for org-alpha's Console socket
-  │     └── HMAC key for org-alpha's Protocol socket
+  ├── HKDF(master, "safebox-org-alpha-executor-v1") → executor share for org-alpha
+  ├── HKDF(master, "safebox-org-beta-executor-v1")  → executor share for org-beta
+  └── HKDF(master, "safebox-console-operator-v1")   → operator's key
+
+Org Safebox: TPM-sealed org seed (32 bytes, separate TPM)
   │
-  ├── HKDF(master, "safebox-console-org-beta-v1") → org-beta's key
-  │     └── (same structure)
-  │
-  └── HKDF(master, "safebox-console-operator-v1") → operator's key
-        └── Encrypts operator-level credentials (cloud IAM for provisioning)
+  └── HKDF(orgSeed, "safebox-org-alpha-share-v1")   → org share for org-alpha
+
+Per-request credential key (derived, held for microseconds):
+  HKDF(executorShare || orgShare, "safebox-credential-key-v1") → org-alpha's credential key
+    │
+    ├── Decrypts org-alpha's AWS credentials (AES-256-GCM)
+    ├── Decrypts org-alpha's OAuth tokens
+    ├── Decrypts org-alpha's third-party API keys
+    ├── Decrypts org-alpha's bearer-to-real-key mappings
+    └── Wiped from memory after one use
+
+HMAC keys for sockets are derived from the executor share alone (they
+authenticate requests, not credentials, so single-party is acceptable):
+  ├── HKDF(executorShare, "hmac-console-v1") → org-alpha's Console socket HMAC
+  └── HKDF(executorShare, "hmac-protocol-v1") → org-alpha's Protocol socket HMAC
 ```
 
 ### Storage layout
@@ -263,20 +270,22 @@ TPM-sealed master seed (32 bytes, generated on first boot)
     └── provisioning.enc
 ```
 
-Each `.enc` file is: `iv (12 bytes) || tag (16 bytes) || ciphertext`. The key is derived from the TPM-sealed master via HKDF at runtime — it is never written to disk. safebox-keyd holds the master in memory (unsealed from the TPM at boot, PCR-extended so it can't be unsealed again); it derives the org key on demand, decrypts the credential, and hands the plaintext to the System Component for the duration of one API call.
+Each `.enc` file is: `iv (12 bytes) || tag (16 bytes) || ciphertext`. The credential key is derived per-request from two shares — one from the Executor's TPM-sealed master, one from the Org Safebox's TPM-sealed seed — combined via HKDF and wiped after one use.
 
 ### What's on disk vs. what's in memory
 
 | Where | What | Duration |
 |-------|------|----------|
-| **TPM** | Master seed (sealed, PCR-bound) | Permanent; survives reboot; can't be read without the correct boot chain |
+| **Executor TPM** | Master seed (sealed, PCR-bound) | Permanent; survives reboot; can't be read without the correct boot chain |
+| **Org Safebox TPM** | Org seed (sealed, PCR-bound) | Permanent; separate TPM on the inner box |
 | **Disk (ZFS, encrypted)** | Per-org `.enc` files | Permanent; double-encrypted (ZFS pool encryption + per-org AES-256-GCM) |
-| **safebox-keyd memory** | Master seed (unsealed at boot) | Process lifetime; cleared on exit; PCR extended so TPM won't unseal again |
-| **System Component memory** | Org's derived key + decrypted credential | Duration of one API call; cleared after use |
+| **safebox-keyd memory** | Executor share (derived from master at boot) | Process lifetime; cleared on exit |
+| **Org Safebox memory** | Org share (derived from org seed at boot) | Process lifetime; cleared on exit |
+| **System Component memory** | Combined credential key + decrypted credential | Microseconds — one API call; wiped immediately after |
 | **Console container** | Nothing | Never |
 | **Protocol container** | Nothing | Never |
 
-If the host is compromised with root access, the attacker can read safebox-keyd's memory (the master seed) for the duration of that boot. This is the same residual risk as the inner Safebox — documented in SECURITY-HARDENING.md under "What Root Can't Do" (root can access in-memory secrets for the duration of that boot, but can't persist, can't spread, can't survive reboot). The `.enc` files on disk are useless without the master, and the master is useless without the TPM.
+If the Executor is compromised with root access, the attacker can read safebox-keyd's memory (the executor share) but cannot derive credential keys without the org share from the Org Safebox. If the Org Safebox is compromised, the attacker has the org share but no access to `.enc` files or the executor share. Compromising both boxes (two separate gVisor escapes on two separate VMs with separate TPMs) is required to decrypt any credential.
 
 ---
 

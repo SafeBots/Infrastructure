@@ -58,6 +58,7 @@
         ./modules/storage-mappings.nix
         ./modules/egress-defaults.nix
         ./modules/containers.nix
+        ./modules/sni-proxy.nix
         ./modules/measured-boot.nix        # Phase 3.1 (enabled via host file)
         ./modules/app-verify.nix           # Model A category-2 guarantee (ON)
         ./modules/layers.nix               # Phase 4 (Model B; off by default)

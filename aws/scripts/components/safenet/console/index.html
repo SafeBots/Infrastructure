@@ -169,8 +169,12 @@ pre.code{background:var(--bg-1);border:1px solid var(--border);border-radius:var
   .nav-col{z-index:1;transform:translateX(0)}
   .list-col{z-index:2;transform:translateX(100%)}
   .list-col.open{transform:translateX(0)}
+  [dir=rtl] .list-col{transform:translateX(-100%)}
+  [dir=rtl] .list-col.open{transform:translateX(0)}
   .detail-col{z-index:3;transform:translateX(100%)}
   .detail-col.open{transform:translateX(0)}
+  [dir=rtl] .detail-col{transform:translateX(-100%)}
+  [dir=rtl] .detail-col.open{transform:translateX(0)}
   .close-btn{display:flex}
 }
 
@@ -256,6 +260,36 @@ const API_BASE = document.documentElement.dataset.apiBase
   || window.SAFENET_API_BASE
   || '';  // same origin
 const POLL_INTERVAL = 15000; // 15s refresh cycle
+
+// ── i18n ──
+const _i18n = { lang: 'en', map: {} };
+function t(key) { return _i18n.map[key] || key; }
+(function initI18n() {
+  const params = new URLSearchParams(location.search);
+  const lang = params.get('lang') || navigator.language?.split('-')[0] || 'en';
+  if (lang === 'en') return;
+  _i18n.lang = lang;
+  if (['ar','he','fa','ur'].includes(lang)) {
+    document.documentElement.setAttribute('dir', 'rtl');
+    document.documentElement.style.direction = 'rtl';
+  }
+  const base = (document.currentScript && document.currentScript.src)
+    ? new URL('.', document.currentScript.src).href
+    : location.href.replace(/[^/]*$/, '');
+  fetch(base + 'lang/' + lang + '.json')
+    .then(r => r.ok ? r.json() : null)
+    .then(data => {
+      if (data) {
+        _i18n.map = data;
+        renderNav();
+        document.getElementById('statusText').textContent = t(document.getElementById('statusText').textContent);
+        document.getElementById('listTitle').textContent = t('Select a section');
+        var empty = document.getElementById('detailEmpty');
+        if (empty && empty.lastChild) empty.lastChild.textContent = t('Select an item to inspect');
+      }
+    })
+    .catch(() => {});
+})();
 
 // ── Tab and section definitions ──
 const SECTIONS = [
@@ -858,13 +892,13 @@ function renderNav() {
   const el = document.getElementById('navItems');
   el.innerHTML = SECTIONS.map(sec => `
     <div class="nav-section">
-      <div class="nav-section-label">${sec.label}</div>
-      ${sec.tabs.map(t => {
-        const cached = cachedData[t.id];
+      <div class="nav-section-label">${t(sec.label)}</div>
+      ${sec.tabs.map(tab => {
+        const cached = cachedData[tab.id];
         const count = cached ? cached.items.length : null;
-        return `<div class="nav-item${activeTab===t.id?' active':''}" data-tab="${t.id}">
-          <span class="emoji">${t.icon}</span>
-          <span>${t.label}</span>
+        return `<div class="nav-item${activeTab===tab.id?' active':''}" data-tab="${tab.id}">
+          <span class="emoji">${tab.icon}</span>
+          <span>${t(tab.label)}</span>
           ${count != null ? `<span class="badge">${count}</span>` : ''}
         </div>`;
       }).join('')}
@@ -877,7 +911,7 @@ function renderNav() {
 function renderList(tabId, items) {
   const tab = SECTIONS.flatMap(s=>s.tabs).find(t=>t.id===tabId);
   document.getElementById('listTitle').textContent = tab ? `${tab.icon} ${tab.label}` : '';
-  document.getElementById('listCount').textContent = items.length + ' items';
+  document.getElementById('listCount').textContent = items.length + ' ' + t('items');
   const el = document.getElementById('listItems');
   el.innerHTML = items.map(it => `
     <div class="list-item${activeItem===it.id?' active':''}" data-id="${it.id}">
@@ -908,7 +942,7 @@ function renderDetail(tabId, itemId) {
 }
 
 function showListLoading() {
-  document.getElementById('listItems').innerHTML = '<div class="loading">Loading…</div>';
+  document.getElementById('listItems').innerHTML = '<div class="loading">' + t('Loading…') + '</div>';
 }
 
 function showListError(msg) {
@@ -1024,7 +1058,7 @@ async function checkHealth() {
   } catch (_) {
     nodeHealthy = false;
     dot.style.background = 'var(--red)';
-    text.textContent = 'Node unreachable';
+    text.textContent = t('Node unreachable');
   }
 }
 

@@ -1,3 +1,5 @@
+> **Historical snapshot (April 23, 2026).** This was the architecture summary at the time of the first production-ready milestone. The May 2026 hardening pass changed the base platform, attestation model, and security posture. See `docs/HARDENING-PLAN.md` and `docs/SAFEBOXES-PLAN.md` for the current state.
+
 # Safebox Composable AMI Architecture - Complete Summary
 
 **Status:** Production-Ready (April 23, 2026)  

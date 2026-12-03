@@ -62,7 +62,9 @@ sec "HMAC: cross-repo parity + Node→Python interop"
 
 sec "Attestation chain E2E (Ed25519 bless → combine → verify)"
 ( bash attestation/test/e2e-attestation-test.sh >/dev/null 2>&1 ) \
-  && ok "attestation (5/5)" || no "attestation"
+  && ok "attestation fixture" || no "attestation fixture"
+( python3 attestation/verify/test-integrated-attestation.py >/dev/null 2>&1 ) \
+  && ok "integrated raw-evidence attestation regression" || no "integrated raw-evidence attestation regression"
 
 sec "Structural validation (parse/lint the whole tree)"
 b=0; for p in $(find . -name '*.py' -not -path '*__pycache__*'); do python3 -c "import ast;ast.parse(open('$p').read())" 2>/dev/null||b=1;done; [ $b = 0 ]&&ok "all Python parses"||no "python parse"
