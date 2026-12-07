@@ -1,0 +1,40 @@
+{
+    "name":         "vibevoice-v1",
+    "manifestHash": "",
+    "version":      "v1.0",
+    "vendor":       "Microsoft",
+    "license":      "MIT",
+    "licenseNote":  "COMMERCIAL-OK. MIT license. Multi-speaker long-form audio generation. WARNING: high VRAM requirements — multiple users on r/LocalLLM report needing 24GB+ GPU memory. No emotion tags.",
+    "homepage":     "https://github.com/microsoft/VibeVoice",
+    "gitRevision":  "RESOLVE_AT_BUILD",
+    "weights": [
+        {
+            "file":   "model.safetensors",
+            "bytes":  5000000000,
+            "sha256": "RESOLVE_AT_BUILD",
+            "cid":    "RESOLVE_AT_BUILD",
+            "note":   "Capture SHA-256 from the repo at the pinned revision at build time. Large model — verify VRAM budget before deploying.",
+            "sources": [
+                "ipfs://RESOLVE_AT_BUILD",
+                "https://mirror.safecloud.example/models/vibevoice-v1/model.safetensors",
+                "https://huggingface.co/microsoft/VibeVoice/resolve/main/model.safetensors"
+            ]
+        }
+    ],
+    "capabilities": {
+        "speech":           true,
+        "voiceClone":       true,
+        "multiSpeaker":     true,
+        "maxSpeakers":      4,
+        "speakerTags":      ["[SPK1]", "[SPK2]", "[SPK3]", "[SPK4]"],
+        "longForm":         true,
+        "streaming":        false,
+        "languages":        ["en-US"]
+    },
+    "resources": {
+        "minGpuMemoryGb":     24,
+        "recommendedGpu":     "1x A100 40GB or similar. High VRAM — not suitable for consumer GPUs.",
+        "approximateLoadSec": 60
+    },
+    "notes": "VibeVoice by Microsoft. Designed for longer multi-speaker audio (up to 4 speakers) using speaker labels and reference audio. Batch mode only. High VRAM requirements (24GB+). No emotion tags or paralinguistic control. Best for pre-recorded multi-speaker content (podcasts, audiobooks, training materials), not real-time."
+}

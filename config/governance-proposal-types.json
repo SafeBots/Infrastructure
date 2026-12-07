@@ -1,0 +1,41 @@
+{
+  "_comment": "Governance proposal types that require M-of-N approval before execution. Each type defines the minimum quorum and what the proposal authorizes. The Console presents these to org admins for voting.",
+
+  "enable-third-party-container": {
+    "description": "Enable a third-party container type (Discourse, Mastodon, Redmine, etc) for this org. The container runs inside the inner Safebox with the same isolation as first-party apps, but third-party code has a larger attack surface — the org must accept this tradeoff.",
+    "minQuorum": 3,
+    "minThreshold": 2,
+    "requiredFields": ["containerType", "imageRef", "dbEngine"],
+    "allowedContainerTypes": ["discourse", "mastodon", "redmine", "gitlab", "nextcloud", "wordpress"],
+    "allowedDbEngines": ["postgres", "mariadb"],
+    "effect": "Adds containerType to the org's allowedContainerTypes list. The operator can then create instances of this type via /containers/create.",
+    "revocable": true
+  },
+
+  "key-rotation": {
+    "description": "Rotate the org's encryption keys. All container HMAC keys and sealed storage keys are re-derived from the new root.",
+    "minQuorum": 2,
+    "minThreshold": 2,
+    "requiredFields": [],
+    "effect": "Triggers safebox-keyd-reload for all containers in the org.",
+    "revocable": false
+  },
+
+  "credential-rekey": {
+    "description": "Re-encrypt all stored credentials under a new two-party split. Used after a suspected key compromise.",
+    "minQuorum": 3,
+    "minThreshold": 3,
+    "requiredFields": [],
+    "effect": "Re-derives all credential encryption keys and re-wraps stored credentials.",
+    "revocable": false
+  },
+
+  "container-clone": {
+    "description": "Clone a formable container template for a new org or subdomain. The clone is ZFS copy-on-write (instant, zero disk until divergence).",
+    "minQuorum": 2,
+    "minThreshold": 1,
+    "requiredFields": ["templateName", "containerName", "configOverrides"],
+    "effect": "Creates a new container via ZFS clone from the named template, with per-org config overrides (hostname, SMTP, DB name).",
+    "revocable": true
+  }
+}

@@ -115,8 +115,19 @@ replicate_dataset() {
 # Replicate app data
 replicate_dataset "$APP_DATA_DATASET" "$PEER_BASE_PATH/$APP_NAME/data"
 
-# Replicate MySQL data (contains all databases, but incremental is efficient)
-replicate_dataset "$MYSQL_DATA_DATASET" "$PEER_BASE_PATH/$APP_NAME/mysql"
+# Replicate database data — MariaDB and/or PostgreSQL
+# Both may exist on the same Safebox; replicate whichever datasets are present.
+PG_DATA_DATASET="$POOL/pg-data"
+
+if zfs list "$MYSQL_DATA_DATASET" &>/dev/null; then
+    log "Replicating MariaDB data..."
+    replicate_dataset "$MYSQL_DATA_DATASET" "$PEER_BASE_PATH/$APP_NAME/mysql"
+fi
+
+if zfs list "$PG_DATA_DATASET" &>/dev/null; then
+    log "Replicating PostgreSQL data..."
+    replicate_dataset "$PG_DATA_DATASET" "$PEER_BASE_PATH/$APP_NAME/postgres"
+fi
 
 # Verify replication
 log "Verifying replication..."
@@ -126,10 +137,20 @@ else
     error "Verification failed: App data not found on peer"
 fi
 
-if ssh -i "$SSH_KEY" "$PEER_HOST" "zfs list $PEER_BASE_PATH/$APP_NAME/mysql@$SNAPSHOT_NAME" &>/dev/null; then
-    log "✓ MySQL data verified on peer"
-else
-    log "Warning: MySQL data not found on peer"
+if zfs list "$MYSQL_DATA_DATASET" &>/dev/null; then
+    if ssh -i "$SSH_KEY" "$PEER_HOST" "zfs list $PEER_BASE_PATH/$APP_NAME/mysql@$SNAPSHOT_NAME" &>/dev/null; then
+        log "✓ MariaDB data verified on peer"
+    else
+        log "Warning: MariaDB data not found on peer"
+    fi
+fi
+
+if zfs list "$PG_DATA_DATASET" &>/dev/null; then
+    if ssh -i "$SSH_KEY" "$PEER_HOST" "zfs list $PEER_BASE_PATH/$APP_NAME/postgres@$SNAPSHOT_NAME" &>/dev/null; then
+        log "✓ PostgreSQL data verified on peer"
+    else
+        log "Warning: PostgreSQL data not found on peer"
+    fi
 fi
 
 log ""

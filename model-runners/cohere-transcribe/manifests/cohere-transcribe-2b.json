@@ -1,0 +1,51 @@
+{
+    "name":         "cohere-transcribe-2b",
+    "manifestHash": "",
+    "version":      "03-2026",
+    "vendor":       "Cohere",
+    "license":      "Apache-2.0",
+    "licenseNote":  "COMMERCIAL-OK. Apache 2.0 — open weights on Hugging Face, usable in commercial products. Free API access with rate limits also available.",
+    "homepage":     "https://huggingface.co/coherelabs/cohere-transcribe-03-2026",
+    "gitRevision":  "RESOLVE_AT_BUILD",
+    "weights": [
+        {
+            "file":   "model.safetensors",
+            "bytes":  4000000000,
+            "sha256": "RESOLVE_AT_BUILD",
+            "cid":    "RESOLVE_AT_BUILD",
+            "note":   "~2B params. Capture SHA-256 from HF at the pinned revision at build time. Additional tokenizer and config files needed.",
+            "sources": [
+                "ipfs://RESOLVE_AT_BUILD",
+                "https://mirror.safecloud.example/models/cohere-transcribe-2b/model.safetensors",
+                "https://huggingface.co/coherelabs/cohere-transcribe-03-2026/resolve/main/model.safetensors"
+            ]
+        }
+    ],
+    "capabilities": {
+        "transcribe":       true,
+        "translate":        false,
+        "diarize":          false,
+        "wordTimestamps":   true,
+        "vadFilter":        true,
+        "batch":            true,
+        "streaming":        false,
+        "punctuation":      true,
+        "languages":        ["en", "de", "fr", "it", "es", "pt", "el", "nl", "pl", "ar", "vi", "zh", "ja", "ko"]
+    },
+    "resources": {
+        "minGpuMemoryGb":     8,
+        "recommendedGpu":     "1x GPU with 10-16GB VRAM (A10G, L4, RTX 4090). 2B params, >90% in the encoder. vLLM batching supported for throughput.",
+        "approximateLoadSec": 25,
+        "diskSizeGb":         4.0,
+        "realTimeFactor":     "~3x throughput vs similarly sized models (vendor claim). vLLM variable-length batching adds up to 2x more."
+    },
+    "architecture": {
+        "type":         "encoder-decoder",
+        "encoder":      "Fast-Conformer",
+        "decoder":      "lightweight autoregressive transformer",
+        "tokenizer":    "16k multilingual BPE with byte fallback",
+        "trainingData": "~500K hours curated audio-transcript pairs + synthetic error-correcting data",
+        "training":     "cross-entropy, noise augmentation at 0-30dB SNR"
+    },
+    "notes": "Cohere Transcribe 2B — #1 on the Open ASR Leaderboard (5.42% average WER as of March 2026). Fast-Conformer encoder with lightweight decoder keeps autoregressive cost low. 14 languages including CJK and Arabic. Requires a language tag and expects monolingual audio (handles English + one other language code-switching). Tends to transcribe non-speech sounds — recommend running VAD (Silero) in front. Not a streaming model; for real-time use, chunk audio at VAD boundaries and feed segments. vLLM support merged upstream for high-throughput batch processing. Punctuated output by default (configurable via prompt)."
+}

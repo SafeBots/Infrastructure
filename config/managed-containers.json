@@ -131,6 +131,35 @@
     }
   },
   
+  "safebox-app-discourse": {
+    "imagePattern": "^discourse/discourse:.*$",
+    "containerName": "safebox-app-discourse",
+    "runUser": "safebox-app",
+    "execContext": "container",
+    "allowedActions": ["start", "stop", "status", "restart", "git", "zfs-rollback", "zfs-snapshot"],
+    "exponentialBackoff": true,
+    "requiresGovernance": "enable-third-party-container",
+    "dbEngine": "postgres",
+    "zfsVolumes": {
+      "app": "zpool/app-discourse-data"
+    },
+    "defaultCommands": {
+      "zfs-snapshot-data": {
+        "action": "zfs-snapshot",
+        "dataset": "zpool/app-discourse-data",
+        "snapshot": "@manual-TIMESTAMP",
+        "description": "Snapshot Discourse data"
+      },
+      "zfs-rollback-data": {
+        "action": "zfs-rollback",
+        "dataset": "zpool/app-discourse-data",
+        "snapshot": "@before-update",
+        "description": "Rollback Discourse to previous snapshot"
+      }
+    },
+    "comment": "Discourse forum. Requires M-of-N governance approval (requiresGovernance) to enable for an org. Uses PostgreSQL (not MariaDB). Redis + Sidekiq run inside the same gVisor container. SMTP and file uploads go through the executor's proxies. Formable: snapshot as template, then clone per-org with config overrides (hostname, SMTP, etc)."
+  },
+
   "safebox-nginx": {
     "imagePattern": "^nginx:1\\.[2-9][0-9]$",
     "allowedActions": ["start", "stop", "status", "restart", "nginx-config", "nginx-cert"],
@@ -166,6 +195,16 @@
     }
   },
   
+  "safebox-postgres": {
+    "imagePattern": "^postgres:1[5-7]\\.[0-9]+$",
+    "allowedActions": ["start", "stop", "status", "restart"],
+    "exponentialBackoff": true,
+    "zfsVolumes": {
+      "data": "zpool/pg-data"
+    },
+    "comment": "PostgreSQL on ZFS. Used by Rails/Python apps (Discourse, Mastodon, Redmine). Same anomaly detection as MariaDB: SQL comments tunnel container identity and call-site index through the query proxy. CHECKPOINT flushes WAL before ZFS snapshots."
+  },
+
   "safebox-redis": {
     "imagePattern": "^redis:[6-7]\\.[0-9]+$",
     "allowedActions": ["start", "stop", "status", "restart"],

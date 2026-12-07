@@ -1,0 +1,39 @@
+{
+    "name":         "dia-1.6b",
+    "manifestHash": "",
+    "version":      "v1.0",
+    "vendor":       "Nari Labs",
+    "license":      "Apache-2.0",
+    "licenseNote":  "COMMERCIAL-OK. Apache 2.0 — usable in commercial products. Built for expressive dialogue with speaker turn tags and nonverbal cues.",
+    "homepage":     "https://huggingface.co/nari-labs/Dia-1.6B",
+    "gitRevision":  "RESOLVE_AT_BUILD",
+    "weights": [
+        {
+            "file":   "model.safetensors",
+            "bytes":  3200000000,
+            "sha256": "RESOLVE_AT_BUILD",
+            "cid":    "RESOLVE_AT_BUILD",
+            "note":   "Capture SHA-256 from HF at the pinned revision at build time.",
+            "sources": [
+                "ipfs://RESOLVE_AT_BUILD",
+                "https://mirror.safecloud.example/models/dia-1.6b/model.safetensors",
+                "https://huggingface.co/nari-labs/Dia-1.6B/resolve/main/model.safetensors"
+            ]
+        }
+    ],
+    "capabilities": {
+        "speech":           true,
+        "voiceClone":       true,
+        "emotion":          true,
+        "streaming":        false,
+        "speakerTags":      ["[S1]", "[S2]"],
+        "paralinguistics":  ["(laughs)", "(coughs)", "(sighs)", "(clears throat)"],
+        "languages":        ["en-US"]
+    },
+    "resources": {
+        "minGpuMemoryGb":     8,
+        "recommendedGpu":     "1x GPU with 10-16GB VRAM. 1.6B params — mid-weight, single-GPU.",
+        "approximateLoadSec": 30
+    },
+    "notes": "Dia 1.6B by Nari Labs. Dialogue-focused TTS with explicit speaker turn tags ([S1], [S2]) for multi-speaker conversations, nonverbal cue annotations in parentheses, and audio conditioning for voice cloning. Batch mode only (not streaming). Pair with Chatterbox Turbo for real-time use cases."
+}

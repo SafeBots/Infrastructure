@@ -1,0 +1,40 @@
+{
+    "name":         "omnivoice-v1",
+    "manifestHash": "",
+    "version":      "v1.0",
+    "vendor":       "k2-fsa",
+    "license":      "Apache-2.0",
+    "licenseNote":  "COMMERCIAL-OK. Apache 2.0 — usable in commercial products. Zero-shot voice cloning plus voice design controls (pitch, age, gender, style).",
+    "homepage":     "https://github.com/k2-fsa/OmniVoice",
+    "gitRevision":  "RESOLVE_AT_BUILD",
+    "weights": [
+        {
+            "file":   "model.safetensors",
+            "bytes":  2000000000,
+            "sha256": "RESOLVE_AT_BUILD",
+            "cid":    "RESOLVE_AT_BUILD",
+            "note":   "Capture SHA-256 from the repo at the pinned revision at build time.",
+            "sources": [
+                "ipfs://RESOLVE_AT_BUILD",
+                "https://mirror.safecloud.example/models/omnivoice-v1/model.safetensors",
+                "https://huggingface.co/k2-fsa/OmniVoice/resolve/main/model.safetensors"
+            ]
+        }
+    ],
+    "capabilities": {
+        "speech":           true,
+        "voiceClone":       true,
+        "voiceDesign":      true,
+        "voiceDesignControls": ["pitch", "age", "gender", "style"],
+        "streaming":        true,
+        "phonemeControl":   true,
+        "paralinguistics":  ["[laughter]", "[breath]"],
+        "languages":        ["en-US", "zh-CN", "ja-JP", "ko-KR", "de-DE", "fr-FR", "es-ES"]
+    },
+    "resources": {
+        "minGpuMemoryGb":     6,
+        "recommendedGpu":     "1x GPU with 8-12GB VRAM.",
+        "approximateLoadSec": 25
+    },
+    "notes": "OmniVoice by k2-fsa. Supports zero-shot voice cloning, voice design (controlling pitch, age, gender, and style), and fine-grained control via non-verbal symbols and phonemes. Multilingual. Streaming supported."
+}

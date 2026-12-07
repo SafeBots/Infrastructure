@@ -31,6 +31,27 @@ services:
       - /zpool/mysql-data:/var/lib/mysql
     restart: unless-stopped
   
+  safebox-postgres:
+    image: postgres:16.4
+    container_name: safebox-postgres
+    networks:
+      - safebox-net
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # WAL tuning for ZFS snapshot consistency
+      # full_page_writes=off is safe on ZFS (copy-on-write prevents torn pages)
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    command: >
+      postgres
+        -c full_page_writes=off
+        -c wal_compression=on
+        -c checkpoint_timeout=15min
+        -c max_wal_size=2GB
+    volumes:
+      # PostgreSQL data on ZFS (snapshots + replication)
+      - /zpool/pg-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
   safebox-redis:
     image: redis:7.2
     container_name: safebox-redis
@@ -104,6 +125,42 @@ services:
   #   restart: unless-stopped
   
   # =========================================================================
+  # THIRD-PARTY APP CONTAINERS (M-of-N governance required to enable)
+  # =========================================================================
+
+  # Discourse forum — requires safebox-postgres
+  # Enable via governance proposal: POST /governance/propose
+  #   { "type": "enable-third-party-container",
+  #     "containerType": "discourse", "quorum": 3, "threshold": 2 }
+
+  # safebox-app-discourse:
+  #   image: discourse/discourse:3.4
+  #   container_name: safebox-app-discourse
+  #   networks:
+  #     - safebox-net
+  #   user: "1000:1000"
+  #   environment:
+  #     DISCOURSE_DB_HOST: safebox-postgres
+  #     DISCOURSE_DB_NAME: discourse
+  #     DISCOURSE_REDIS_HOST: 127.0.0.1
+  #     DISCOURSE_HOSTNAME: forum.example.com
+  #     DISCOURSE_SMTP_ADDRESS: smtp-proxy.local
+  #     DISCOURSE_SMTP_PORT: 2525
+  #     DISCOURSE_UPLOAD_PATH: /var/www/discourse/uploads
+  #   volumes:
+  #     # App data on ZFS (uploads, assets)
+  #     - /zpool/app-data/discourse:/var/www/discourse/uploads
+  #     # Shared sockets
+  #     - safebox-sockets:/run/safebox/services
+  #     # Config
+  #     - /etc/safebox:/etc/safebox:ro
+  #   restart: unless-stopped
+  #
+  # Formable: snapshot this running container as a template, then clone
+  # per-org with config overrides (hostname, SMTP, DB name). See
+  # opsContainers.js handleSnapshot / handleClone.
+
+  # =========================================================================
   # MODEL RUNNERS (Shared by all apps via Unix sockets)
   # =========================================================================
   
@@ -168,14 +225,43 @@ services:
 # 2. App data (read-write):
 #    zpool/app-data/
 #    ├── safebox/
+#    ├── discourse/
 #    ├── community-x/
 #    └── community-y/
 #
-# Benefits:
-# - Isolation: Each app in separate container + filesystem
-# - Efficiency: ZFS clones = copy-on-write (nearly free)
-# - Updates: Update base → all apps get changes
-# - Rollback: Snapshot per app, instant rollback
+# 3. Database data (each engine on its own ZFS dataset):
+#    zpool/mysql-data/     ← MariaDB (Qbix PHP apps)
+#    zpool/pg-data/        ← PostgreSQL (Rails apps: Discourse, Mastodon, etc)
+#
+# 4. Formable container templates (opsContainers.js):
+#    zpool/app-data/discourse@discourse-v3.4 (template snapshot)
+#    ├── zpool/app-data/discourse-forum-abc  (clone: org ABC)
+#    ├── zpool/app-data/discourse-forum-def  (clone: org DEF)
+#    └── ...
+#    Each clone: instant creation, zero disk until it diverges.
+#
+# Flush-before-snapshot:
+# - MariaDB:     FLUSH TABLES WITH READ LOCK → zfs snapshot → UNLOCK
+#                 (scripts/backup.sh)
+# - PostgreSQL:  CHECKPOINT → zfs snapshot
+#                 CHECKPOINT flushes WAL to disk. No lock needed — ZFS
+#                 snapshot is atomic, and PG replays WAL on recovery.
+#                 full_page_writes=off is safe because ZFS is copy-on-write
+#                 (no torn pages). (scripts/backup-postgres.sh)
+#
+# Failover via ZFS send/receive:
+# - zfs send -i @prev @latest | ssh peer zfs recv -F pool/dataset
+# - Incremental sends transfer only changed blocks (bandwidth-efficient)
+# - Standby Safebox receives and can promote to primary
+# - Works for both MariaDB and PostgreSQL datasets
+# - See scripts/replicate.sh
+#
+# Third-party containers (Discourse, Mastodon, Redmine):
+# - Require M-of-N governance approval to enable for an org
+# - Use the query proxy with SQL comment tunneling for anomaly detection
+#   (same /* _sb:INDEX */ mechanism as Qbix apps)
+# - PostgreSQL queries go through the same call-site analysis
+#   (callsite/ruby/analyze-callsites.js for Rails apps)
 #
 # Setup:
 # 1. ./scripts/setup-zfs-clones.sh

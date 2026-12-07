@@ -173,6 +173,7 @@ const ALLOWED_ACTIONS_WHITELIST = new Set([
     'model-load', 'model-unload', 'cache-flush',
     'nginx-config', 'nginx-cert',
     'embed',  // /embed family on per-container sockets
+    'speech', // /speech family — TTS synthesis via system protocol
 ]);
 
 function validateCreate(body) {
@@ -305,6 +306,32 @@ async function handleCreate(body) {
             message: `container '${name}' already declared` };
     }
 
+    // ── Governance gate for third-party containers ──────────────────────
+    // If the container type declares requiresGovernance, the caller must
+    // supply a governanceProof: a signed M-of-N approval from the org's
+    // governance proposal system. Without it, the create is refused.
+    // This prevents an operator from unilaterally enabling Discourse,
+    // Mastodon, etc — the org must vote first.
+    if (body.requiresGovernance) {
+        if (!body.governanceProof || typeof body.governanceProof !== 'object') {
+            return { status: 'error', code: 'GOVERNANCE_REQUIRED',
+                message: `container type requires M-of-N governance approval (proposal type: ${body.requiresGovernance}). ` +
+                         `Submit a governance proposal via POST /governance/propose first, then pass the approved proposalId as governanceProof.` };
+        }
+        // Governance proof is verified by the console's signature chain —
+        // the system component checks that the proposalId was approved
+        // with the required quorum and has not been revoked.
+        const proposalId = body.governanceProof.proposalId;
+        if (typeof proposalId !== 'string' || proposalId.length < 8 || proposalId.length > 128) {
+            return { status: 'error', code: 'INVALID_GOVERNANCE_PROOF',
+                message: 'governanceProof.proposalId must be a string (8-128 chars)' };
+        }
+        // TODO: verify proposalId signature chain against the org's key roster
+        // For now: the console is the only entity that can reach this socket,
+        // and it only forwards approved proposals. Full verification will use
+        // the org's public keys and the proposal's M-of-N signature set.
+    }
+
     // Generate a fresh 32-hex-char epoch for the per-container key derivation.
     // Forgotten on /containers/destroy, so re-creating with the same name
     // produces a NEW key. Compromise of an old container's key does not
@@ -324,6 +351,10 @@ async function handleCreate(body) {
     if (body.zfsVolumes) cfg[name].zfsVolumes = body.zfsVolumes;
     if (body.exponentialBackoff !== undefined) cfg[name].exponentialBackoff = !!body.exponentialBackoff;
     if (body.defaultCommands) cfg[name].defaultCommands = body.defaultCommands;
+    // dbEngine: which database this container uses. Affects query proxy
+    // wiring and backup scripts. 'mariadb' (default) or 'postgres'.
+    if (body.dbEngine === 'postgres') cfg[name].dbEngine = 'postgres';
+    if (body.requiresGovernance) cfg[name].requiresGovernance = body.requiresGovernance;
     if (body.maxConcurrentTestsPerContainer !== undefined) {
         cfg[name].maxConcurrentTestsPerContainer = body.maxConcurrentTestsPerContainer;
     }

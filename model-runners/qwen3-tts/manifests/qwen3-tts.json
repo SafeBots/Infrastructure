@@ -1,0 +1,37 @@
+{
+    "name":         "qwen3-tts",
+    "manifestHash": "",
+    "version":      "v1.0",
+    "vendor":       "Alibaba Qwen",
+    "license":      "Apache-2.0",
+    "licenseNote":  "COMMERCIAL-OK. Apache 2.0 — usable in commercial products. Streaming speech synthesis with voice design and quick voice cloning.",
+    "homepage":     "https://huggingface.co/Qwen/Qwen3-TTS",
+    "gitRevision":  "RESOLVE_AT_BUILD",
+    "weights": [
+        {
+            "file":   "model.safetensors",
+            "bytes":  4000000000,
+            "sha256": "RESOLVE_AT_BUILD",
+            "cid":    "RESOLVE_AT_BUILD",
+            "note":   "Capture SHA-256 from HF at the pinned revision at build time. Qwen3-TTS may ship as multiple shards — capture all from the index.",
+            "sources": [
+                "ipfs://RESOLVE_AT_BUILD",
+                "https://mirror.safecloud.example/models/qwen3-tts/model.safetensors",
+                "https://huggingface.co/Qwen/Qwen3-TTS/resolve/main/model.safetensors"
+            ]
+        }
+    ],
+    "capabilities": {
+        "speech":           true,
+        "voiceClone":       true,
+        "voiceDesign":      true,
+        "streaming":        true,
+        "languages":        ["en-US", "zh-CN", "ja-JP", "ko-KR", "de-DE", "fr-FR", "es-ES", "ar-SA", "ru-RU"]
+    },
+    "resources": {
+        "minGpuMemoryGb":     8,
+        "recommendedGpu":     "1x GPU with 12-16GB VRAM.",
+        "approximateLoadSec": 35
+    },
+    "notes": "Qwen3-TTS by Alibaba. Streaming speech synthesis with voice design and quick voice cloning from short reference audio. Multilingual. Good for real-time use (~100ms first-chunk latency on a modern GPU)."
+}
