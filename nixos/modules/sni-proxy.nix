@@ -8,7 +8,8 @@ let
     version = "0.2.0";
     src = ../../vendor/qbix-proxy;
     buildPhase = ''
-      make static CC_MUSL="$CC"
+      sed -i "s/^\tstrip /\t$STRIP /" Makefile
+      make static SHELL="${pkgs.bash}/bin/bash" CC_MUSL="$CC"
     '';
     installPhase = ''
       mkdir -p $out/bin

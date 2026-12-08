@@ -49,7 +49,7 @@ apt_packages(){
   if [ -n "$R" ]; then
     # Offline: parse dpkg status file
     local status="$(p /var/lib/dpkg/status)"
-    [ -f "$status" ] || return
+    [ -f "$status" ] || { echo '  "apt_packages": [],'; return 0; }
   fi
 
   local dpkg_query="dpkg-query"

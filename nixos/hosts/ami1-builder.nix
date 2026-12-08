@@ -16,10 +16,11 @@
 
 {
   imports = [ ./safebox.nix ];
+  safebox.builderMode = true;
 
   # ---- The ONE ingress channel: SSH, key-only, nothing else ----------------
   services.openssh = {
-    enable = true;
+    enable = lib.mkForce true;
     settings = {
       PasswordAuthentication = false;      # keys only
       KbdInteractiveAuthentication = false;

@@ -31,7 +31,7 @@ let
     owner = "Qbix";
     repo = "webserver";
     rev = "v1.0.0";  # tagged 2026-08-31, commit ed49cd6
-    sha256 = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    sha256 = "sha256-H75StEykGxPN/80GvDd++ZPNTh82LcBLUUJjrtXPSqI=";
     # ^^^ placeholder — run `nix-prefetch-git https://github.com/Qbix/webserver --rev v1.0.0`
     # to get the real hash, or `nix build` will error with the correct one.
   };
