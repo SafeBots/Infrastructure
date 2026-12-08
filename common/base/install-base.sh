@@ -105,7 +105,7 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 # between clouds in the base layer.
 # ---------------------------------------------------------------------------
 case "$CLOUD" in
-    aws)   KERNEL_META=linux-aws;    AGENT_HINT="amazon-ssm-agent" ;;
+    aws)   KERNEL_META=linux-aws-6.8; AGENT_HINT="amazon-ssm-agent" ;;
     gcp)   KERNEL_META=linux-gcp;    AGENT_HINT="google-guest-agent" ;;
     azure) KERNEL_META=linux-azure;  AGENT_HINT="walinuxagent" ;;
     oci)   KERNEL_META=linux-oracle; AGENT_HINT="oracle-cloud-agent" ;;
@@ -153,9 +153,9 @@ PINNED=(
     "zfs-zed=2.2.2-0ubuntu9*"
     "zfs-dracut=2.2.2-0ubuntu9*"
     # Container engine: noble's docker.io (no third-party repo in the image).
-    "docker.io=26.1.*"
-    "containerd=1.7.*"
-    "runc=1.1.*"
+    "docker.io=29.1.*"
+    "containerd=2.2.*"
+    "runc=1.3.*"
     # Web stack.
     "nginx=1.24.*"
     "php8.3-fpm=8.3.*"
@@ -262,7 +262,7 @@ NODE_PREFIX=/usr/local
 # Packages installed for the two compiles and purged again afterwards.
 BUILD_DEPS=(build-essential perl python3 pkg-config)
 # What must be gone (and what verify-image.sh checks) once they are purged.
-BUILD_PURGE=(build-essential gcc g++ cpp make dpkg-dev libc6-dev perl pkg-config)
+BUILD_PURGE=(build-essential gcc g++ cpp make dpkg-dev libc6-dev pkg-config)
 
 # Known-good digest of the OpenZFS release tarball, kept for the day apt
 # cannot provide ZFS. Not used: a tarball build produces an unsigned module
@@ -486,7 +486,7 @@ depmod -a "$KVER"
 modinfo -k "$KVER" zfs >/dev/null 2>&1 || die "modinfo cannot find zfs for $KVER after depmod"
 
 log "installing the remaining pinned set"
-apt-get install -qq "${PKG_NAMES[@]}" "${UNPINNED[@]}"
+apt-get install -qq "${PKG_NAMES[@]}" "${UNPINNED[@]}" "${AUDIT_SSH_PKGS[@]}"
 
 # tpm2-tools opens /dev/tpmrm0 through libtss2-tcti-device, which it
 # dlopen()s and therefore need not declare as a dependency. Install whichever
@@ -550,7 +550,7 @@ tar -xzf "$BUILD_TMP/openssl.tar.gz" -C "$BUILD_TMP/openssl" --strip-components=
 (
     cd "$BUILD_TMP/openssl"
     ./Configure --prefix="$OPENSSL_PREFIX" --openssldir="$OPENSSL_PREFIX/ssl" --libdir=lib \
-        shared linux-x86_64 enable-ktls >/dev/null
+        shared linux-x86_64 enable-ktls -Wl,-rpath,"$OPENSSL_PREFIX/lib" >/dev/null
     make -j"$NPROC" >/dev/null
     make install_sw install_ssldirs >/dev/null
 )
@@ -956,6 +956,7 @@ install -m 0755 "$SAFECLOUD_SRC/bin/git-remote-safecloud" /usr/local/bin/git-rem
 install -m 0755 "$SAFECLOUD_SRC/bin/jet.js" /opt/safebox/safecloud/bin/jet.js
 install -m 0755 "$SAFECLOUD_SRC/bin/safecloud-provision-volume" /opt/safebox/safecloud/bin/safecloud-provision-volume
 install -m 0755 "$SAFECLOUD_SRC/bin/safecloud-pack" /opt/safebox/safecloud/bin/safecloud-pack
+install -d -m 0755 /usr/libexec/safebox
 install -m 0755 "$SAFECLOUD_SRC/bin/safebox-discover-volumes" /usr/libexec/safebox/safebox-discover-volumes
 install -m 0644 "$SAFECLOUD_SRC/safebox-safecloud-volumes.service" /etc/systemd/system/safebox-safecloud-volumes.service
 

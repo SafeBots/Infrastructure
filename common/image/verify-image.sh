@@ -166,7 +166,7 @@ if [[ $PKG_FORMAT == dpkg ]]; then
     grep -q '^safebox-app-ns:[^:]*:100991:' "$R/etc/group" || fail "safebox-app-ns group missing or not gid 100991"
     ! grep -E '^safebox-app-ns:[^:]*:100991:.*\bsafebox-infra\b' "$R/etc/group" >/dev/null || fail "safebox-infra is in safebox-app-ns (it would read every tenant's key)"
     for w in safebox-container safebox-test-run; do
-        ! grep -q -- '--userns=host' "$R/opt/safebox/bin/$w" 2>/dev/null || fail "$w passes --userns=host (userns remap must stay on)"
+        ! grep -Ev '^[[:space:]]*#' "$R/opt/safebox/bin/$w" 2>/dev/null | grep -q -- '--userns=host' || fail "$w passes --userns=host (userns remap must stay on)"
     done
 fi
 
@@ -268,10 +268,10 @@ extra=$(find "$R/etc/sudoers.d" -mindepth 1 ! -name safebox-system)
 [[ -f $R/etc/sudoers.d/safebox-system ]] || fail "sudoers.d/safebox-system missing"
 mode=$(stat -c '%a %U' "$R/etc/sudoers.d/safebox-system")
 [[ $mode == "440 root" ]] || fail "sudoers.d/safebox-system is $mode, want 440 root"
-if command -v visudo >/dev/null; then
-    visudo -cf "$R/etc/sudoers.d/safebox-system" >/dev/null || fail "visudo rejects sudoers.d/safebox-system"
-elif [[ -x $R/usr/sbin/visudo ]]; then
+if [[ -x $R/usr/sbin/visudo ]]; then
     chroot "$R" visudo -cf /etc/sudoers.d/safebox-system >/dev/null || fail "visudo rejects sudoers.d/safebox-system"
+elif command -v visudo >/dev/null; then
+    visudo -cf "$R/etc/sudoers.d/safebox-system" >/dev/null || fail "visudo rejects sudoers.d/safebox-system"
 else
     fail "no visudo available to check sudoers"
 fi
@@ -376,7 +376,7 @@ done < <(find "$R" -xdev -type f -perm -4000 2>/dev/null | sort)
 
 log "checking sealed state"
 # The seal script and both sealed-image services must be installed in every image.
-[[ -x $R/opt/safebox/bin/safebox-seal-image.sh ]] || fail "seal script missing"
+[[ -x $R/opt/safebox/seal/safebox-seal-image.sh ]] || fail "seal script missing"
 [[ -f $R/etc/systemd/system/safebox-sealed-ssh.service ]] || fail "safebox-sealed-ssh.service missing"
 [[ -L $R/etc/systemd/system/multi-user.target.wants/safebox-sealed-ssh.service ]] || fail "safebox-sealed-ssh.service not enabled"
 [[ -f $R/etc/systemd/system/safebox-sealed-boot.service ]] || fail "safebox-sealed-boot.service missing"

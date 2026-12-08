@@ -41,7 +41,7 @@ INSTALL_DIR=/opt/safebox/safenet
 
 command -v node >/dev/null || { echo "ERROR: node >=18 required" >&2; exit 1; }
 [[ -f "$SYSTEM_DIR/attestationClient.js" ]] || { echo "ERROR: $SYSTEM_DIR/attestationClient.js missing; run install-system.sh first" >&2; exit 1; }
-getent passwd safebox >/dev/null                || { echo "ERROR: safebox user missing; run install-base.sh first" >&2; exit 1; }
+getent passwd safebox-app >/dev/null            || { echo "ERROR: safebox-app user missing; run install-base.sh first" >&2; exit 1; }
 
 # ── Install directory ────────────────────────────────────────────────────────
 install -d -m 0755 -o root -g root /opt/safebox
@@ -94,8 +94,8 @@ PartOf=safebox.service
 
 [Service]
 Type=simple
-User=safebox
-Group=safebox
+User=safebox-app
+Group=safebox-app
 ExecStart=/usr/bin/node /opt/safebox/safenet/server.js
 Restart=on-failure
 RestartSec=5
@@ -145,7 +145,7 @@ enable_unit() {
 enable_unit safenet.service
 
 echo "safenet installed (enabled, not started)."
-echo "  User:     safebox (uid 991)"
+echo "  User:     safebox-app (uid 991)"
 echo "  Config:   /var/lib/safebox/safenet/config.json (written by safebox-firstboot at first boot)"
 echo "  Logs:     journalctl -u safenet.service -f"
 echo "  CLI:      /opt/safebox/safenet/cli.js"

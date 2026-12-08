@@ -37,7 +37,7 @@ const tpmQuote = require('./tpmQuote');
 
 const AWS_ROOT_PEM_PATH = process.env.SAFEBOX_SYSTEM_AWS_ROOT_PEM
     || '/etc/safebox/aws-nitro-root.pem';
-// SHA-256 of the PEM file's bytes. Two independent AWS doc pages confirm:
+// SHA-256 of the X.509 DER certificate bytes (cert.raw). Two independent AWS doc pages confirm:
 //   docs.aws.amazon.com/enclaves/latest/user/verify-root.html
 //   docs.aws.amazon.com/AWSEC2/latest/UserGuide/nitrotpm-attestation-document-validate.html
 const AWS_ROOT_FINGERPRINT_HEX = '641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b';
@@ -56,14 +56,14 @@ function loadRootCert() {
     } catch (e) {
         throw new AttestationError(`AWS root cert missing at ${AWS_ROOT_PEM_PATH}: ${e.message}`, 'ROOT_PEM_MISSING');
     }
-    const actualHash = crypto.createHash('sha256').update(pem).digest('hex');
+    const cert = new crypto.X509Certificate(pem);
+    const actualHash = crypto.createHash('sha256').update(cert.raw).digest('hex');
     if (actualHash !== AWS_ROOT_FINGERPRINT_HEX) {
         throw new AttestationError(
             `AWS root cert fingerprint mismatch: expected ${AWS_ROOT_FINGERPRINT_HEX}, got ${actualHash}`,
             'ROOT_PEM_FINGERPRINT_MISMATCH'
         );
     }
-    const cert = new crypto.X509Certificate(pem);
     rootCertCached = { pem, der: cert.raw, cert };
     return rootCertCached;
 }
