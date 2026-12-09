@@ -170,11 +170,18 @@ in
       # but ONLY if the device is genuinely empty, so we NEVER destroy data.
       if ! zpool list ${pool} >/dev/null 2>&1; then
         DATA_DEV="${cfg.dataDevice}"
+        # AWS Nitro exposes /dev/sdf attachments as /dev/xvdf -> /dev/nvme*n1.
+        if [ ! -b "$DATA_DEV" ] && [ "$DATA_DEV" = "/dev/sdf" ] && [ -b /dev/xvdf ]; then
+          DATA_DEV="/dev/xvdf"
+        fi
         if [ ! -b "$DATA_DEV" ]; then
           echo "ERROR: ZFS pool '${pool}' absent and data device $DATA_DEV not found." >&2
           echo "       Attach the data volume (terraform) before first boot." >&2
           exit 1
         fi
+        # Resolve symlinks so zpool create sees the real kernel device (e.g.
+        # /dev/nvme0n1) and udev partition names (nvme0n1p1) match cleanly.
+        DATA_DEV="$(readlink -f "$DATA_DEV")"
         # Refuse if the device already has a filesystem/partition signature —
         # creating a pool would destroy it. Fail-safe, not fail-destructive.
         if blkid "$DATA_DEV" >/dev/null 2>&1; then

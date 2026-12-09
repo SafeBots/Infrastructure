@@ -23,12 +23,28 @@ SCAN_MOUNT="/tmp/safecloud-scan"
 
 log() { echo "safebox-discover-volumes: $*"; }
 
+# Read trailing 4 bytes as lowercase hex using POSIX od (no xxd dependency).
+read_sfcl_magic() {
+    tail -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+json_get() {
+    local file="$1" key="$2" fallback="$3"
+    if command -v jq >/dev/null 2>&1; then
+        jq -r ".${key} // \"${fallback}\"" "$file" 2>/dev/null || echo "$fallback"
+    elif command -v node >/dev/null 2>&1; then
+        node -e 'try{const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(j[process.argv[2]]??process.argv[3])}catch{console.log(process.argv[3])}' "$file" "$key" "$fallback"
+    else
+        echo "$fallback"
+    fi
+}
+
 mkdir -p "$DISCOVERY_DIR"
 
 # Well-known pre-mounted paths (Terraform may have set up fstab entries)
 WELL_KNOWN_PATHS="/mnt/safecloud /mnt/safecloud-models /mnt/safecloud-code /srv/safebox/volumes/safecloud /srv/safebox/volumes/models /srv/safebox/volumes/code"
 
-volumes_json="["
+volumes_json='{"volumes":['
 found=0
 
 emit() {
@@ -37,15 +53,18 @@ emit() {
     local label="" chunks=0 rootCid=""
 
     if [ "$fmt" = "v1" ]; then
-        label="$(jq -r '.label // "unknown"' "$apath/$V1_MARKER" 2>/dev/null || echo "unknown")"
-        chunks="$(jq -r '.totalChunks // 0' "$apath/$V1_MARKER" 2>/dev/null || echo "0")"
-        rootCid="$(jq -r '.rootCid // ""' "$apath/$V1_MARKER" 2>/dev/null || echo "")"
+        label="$(json_get "$apath/$V1_MARKER" label unknown)"
+        chunks="$(json_get "$apath/$V1_MARKER" totalChunks 0)"
+        rootCid="$(json_get "$apath/$V1_MARKER" rootCid "")"
     elif [ "$fmt" = "v2" ]; then
         # For v2 packed files, use safecloud-inspect if available, else basic detection
         label="$(basename "$apath" .safecloud)"
         if command -v safecloud-inspect >/dev/null 2>&1; then
-            chunks="$(safecloud-inspect "$apath" info 2>/dev/null | jq -r '.chunkCount // 0' 2>/dev/null || echo "0")"
-            rootCid="$(safecloud-inspect "$apath" info 2>/dev/null | jq -r '.rootCid // ""' 2>/dev/null || echo "")"
+            local info_out
+            info_out="$(safecloud-inspect "$apath" info 2>/dev/null || true)"
+            chunks="$(echo "$info_out" | awk '/Chunks:/ {print $2; exit}')"
+            rootCid="$(echo "$info_out" | awk '/Root CID:/ {print $3; exit}')"
+            chunks="${chunks:-0}"
         fi
     fi
 
@@ -76,7 +95,7 @@ check_path() {
             [ -f "$sf" ] || continue
             # Verify trailing SFCL magic (last 4 bytes)
             local tail_hex
-            tail_hex="$(xxd -p -l 4 -s -4 "$sf" 2>/dev/null || true)"
+            tail_hex="$(read_sfcl_magic "$sf" || true)"
             if [ "$tail_hex" = "$SFCL_MAGIC" ]; then
                 emit "$sf" "v2" "$src" "$dev"
             fi
@@ -86,7 +105,7 @@ check_path() {
     # v2: the path itself is a .safecloud file
     if [ -f "$mp" ] && [[ "$mp" == *.safecloud ]]; then
         local tail_hex
-        tail_hex="$(xxd -p -l 4 -s -4 "$mp" 2>/dev/null || true)"
+        tail_hex="$(read_sfcl_magic "$mp" || true)"
         if [ "$tail_hex" = "$SFCL_MAGIC" ]; then
             emit "$mp" "v2" "$src"
         fi
@@ -99,8 +118,8 @@ for mp in $WELL_KNOWN_PATHS; do
     check_path "$mp" "pre-mounted"
 done
 
-# ── Scan unmounted block devices ──────────────────────────────────────────────
-for dev in $(lsblk -rno NAME,TYPE,MOUNTPOINT | awk '$2 == "part" && $3 == "" { print "/dev/"$1 }' 2>/dev/null); do
+# ── Scan unmounted block devices (partitions and unpartitioned whole disks) ──
+for dev in $(lsblk -rno NAME,TYPE,MOUNTPOINT | awk '($2 == "part" || $2 == "disk") && $3 == "" { print "/dev/"$1 }' 2>/dev/null); do
     if findmnt -rn -S "$dev" >/dev/null 2>&1; then continue; fi
 
     mkdir -p "$SCAN_MOUNT"
@@ -120,7 +139,7 @@ for dev in $(lsblk -rno NAME,TYPE,MOUNTPOINT | awk '$2 == "part" && $3 == "" { p
             # Determine label for the mount point
             local_label="vol-$found"
             if [ "$has_safecloud" = "v1" ] && [ -f "$SCAN_MOUNT/$V1_MARKER" ]; then
-                local_label="$(jq -r '.label // "vol-'"$found"'"' "$SCAN_MOUNT/$V1_MARKER" 2>/dev/null || echo "vol-$found")"
+                local_label="$(json_get "$SCAN_MOUNT/$V1_MARKER" label "vol-$found")"
             fi
 
             umount "$SCAN_MOUNT" 2>/dev/null || true
@@ -139,10 +158,16 @@ done
 
 rmdir "$SCAN_MOUNT" 2>/dev/null || true
 
-volumes_json="$volumes_json]"
+volumes_json="$volumes_json]}"
 
 # Write discovery manifest
-echo "$volumes_json" | jq '.' > "$DISCOVERY_FILE"
+if command -v jq >/dev/null 2>&1; then
+    echo "$volumes_json" | jq '.' > "$DISCOVERY_FILE"
+elif command -v node >/dev/null 2>&1; then
+    node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]), null, 2))' "$volumes_json" > "$DISCOVERY_FILE"
+else
+    echo "$volumes_json" > "$DISCOVERY_FILE"
+fi
 chmod 0644 "$DISCOVERY_FILE"
 
 log "discovery complete: $found archive(s) found, manifest at $DISCOVERY_FILE"

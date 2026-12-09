@@ -54,12 +54,21 @@
   # Docker uses the zfs storage driver on safebox-pool/docker, which the
   # dataset service creates — so docker must start AFTER it (fixes an ordering
   # gap: without this, docker could start before its storage dataset exists).
+  # Also ensure the zfs CLI is on dockerd's PATH for the zfs graphdriver.
   systemd.services.docker = {
     after = [ "safebox-zfs-datasets.service" ];
     requires = [ "safebox-zfs-datasets.service" ];
+    path = [ pkgs.zfs ];
   };
-  # dockremap user/group for userns-remap=default (install-base.sh created these).
-  users.users.dockremap = { isSystemUser = true; group = "dockremap"; };
+  # dockremap user/group + subuid/subgid ranges for userns-remap=default
+  # (install-base.sh created these; users.mutableUsers=false prevents dockerd
+  # from creating them at runtime).
+  users.users.dockremap = {
+    isSystemUser = true;
+    group = "dockremap";
+    subUidRanges = [ { startUid = 100000; count = 65536; } ];
+    subGidRanges = [ { startGid = 100000; count = 65536; } ];
+  };
   users.groups.dockremap = {};
 
   # ---- nginx — REMOVED (replaced by SNI proxy + per-container TLS) --------
