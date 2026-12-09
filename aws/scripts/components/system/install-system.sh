@@ -208,7 +208,7 @@ install -m 0644 -o root -g root "$WRAPPERS_SRC/safebox-caller.sh" /opt/safebox/b
 # ── AWS Nitro root certificate ───────────────────────────────────────────────
 # nitroTpmClient.js pins the AWS Nitro root (the same root that signs NitroTPM
 # EK certificates and Nitro Enclave attestation documents) by SHA-256 of the
-# PEM file bytes. Verified against two independent AWS doc pages:
+# X.509 DER certificate bytes. Verified against two independent AWS doc pages:
 #   docs.aws.amazon.com/enclaves/latest/user/verify-root.html
 #   docs.aws.amazon.com/AWSEC2/latest/UserGuide/nitrotpm-attestation-document-validate.html
 # A pre-staged copy in the source tree is preferred; otherwise it is fetched
@@ -248,7 +248,7 @@ PY
     fi
 fi
 
-ACTUAL_SHA=$(sha256sum "$AWS_ROOT_DEST" | awk '{print $1}')
+ACTUAL_SHA=$(openssl x509 -in "$AWS_ROOT_DEST" -outform DER | sha256sum | awk '{print $1}')
 if [[ "$ACTUAL_SHA" != "$AWS_ROOT_PINNED_SHA" ]]; then
     echo "ERROR: AWS Nitro root cert fingerprint mismatch (expected $AWS_ROOT_PINNED_SHA, got $ACTUAL_SHA). Refusing to install."
     exit 1

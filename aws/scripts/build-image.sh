@@ -74,7 +74,7 @@ export PATH
 CLOUD=aws
 DISTRO_SUITE=noble
 DISTRO_LABEL=ubuntu-24.04
-KERNEL_PKG=linux-aws
+KERNEL_PKG=linux-aws-6.8
 DEBOOTSTRAP_INCLUDE=systemd,systemd-sysv,dbus,ca-certificates,curl,gnupg,apt-utils
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Repo root is three levels up: aws/scripts/build-image.sh -> aws/scripts -> aws -> repo.
@@ -148,7 +148,7 @@ log "components: $COMPONENTS"
 # ubuntu-keyring; keep the host and the image on the same release.
 # shellcheck disable=SC1091
 HOST_ID="$(. /etc/os-release && echo "${ID:-}:${VERSION_ID:-}")"
-[ "$HOST_ID" = "ubuntu:24.04" ] || die "build host must be Ubuntu 24.04 (found $HOST_ID)"
+case "$HOST_ID" in ubuntu:24.04|ubuntu:26.04) ;; *) die "build host must be Ubuntu 24.04 or 26.04 (found $HOST_ID)" ;; esac
 [ -r /usr/share/keyrings/ubuntu-archive-keyring.gpg ] || die "ubuntu-archive-keyring.gpg missing: apt-get install ubuntu-keyring"
 [ -r "/usr/share/debootstrap/scripts/$DISTRO_SUITE" ] || die "debootstrap has no '$DISTRO_SUITE' suite script"
 
