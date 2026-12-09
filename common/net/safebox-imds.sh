@@ -87,6 +87,14 @@ main() {
     getent passwd _chrony >/dev/null || die "user _chrony missing; $NFT_FILE cannot be loaded"
     nft -c -f "$NFT_FILE" || die "$NFT_FILE does not parse"
     nft -f "$NFT_FILE" || die "nft -f $NFT_FILE failed"
+    # On unsealed (audit) AMIs (/etc/safebox/sealed absent), sshd is enabled for
+    # safebox-audit; admit TCP 22 before the final counter-drop rule. Sealed
+    # production images carry /etc/safebox/sealed and keep port 22 dropped.
+    if [[ ! -f /etc/safebox/sealed ]]; then
+        nft insert rule inet safebox input tcp dport 22 accept \
+            || die "failed to allow audit SSH (tcp/22) on unsealed image"
+        log "unsealed audit image detected: admitted tcp/22 in inet safebox input"
+    fi
     # The load is atomic (the file flushes and repopulates the table in one
     # transaction), but confirm both chains exist before reporting success:
     # docker.service Requires= this unit, so a false "ok" here would let the
