@@ -43,7 +43,7 @@ in
 
   # AppArmor profile for confined runners. Shipped in the measured base and
   # loaded into the kernel before the container tier starts.
-  environment.etc."apparmor.d/safebox-runner".source =
+  environment.etc."safebox/apparmor/safebox-runner".source =
     ../../docker/security/apparmor/safebox-runner;
 
   systemd.services.safebox-apparmor-load = {
@@ -57,7 +57,7 @@ in
     script = ''
       set -euo pipefail
       # Replace-or-load the profile; idempotent across restarts.
-      apparmor_parser -r -W /etc/apparmor.d/safebox-runner
+      apparmor_parser -r -W /etc/safebox/apparmor/safebox-runner
       echo "loaded AppArmor profile: safebox-runner"
     '';
   };

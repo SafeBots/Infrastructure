@@ -25,7 +25,7 @@
   # kernel, exactly as the refactor's build-from-source analysis concluded
   # they should NOT be hand-built).
   environment.systemPackages = with pkgs; [
-    nodejs_20            # node + npm; exact version from the nixpkgs pin
+    nodejs_22            # node + npm; exact version from the nixpkgs pin
     # nginx / mariadb / php provided via services.* below (MEASURED host core)
     iptables             # iptables-1.8.10 (kernel/netfilter-coupled; floor)
     fail2ban             # fail2ban-1.0.2
@@ -154,7 +154,7 @@
     ];
 
     settings.mysqld = {
-      datadir = "/safebox/mariadb/data";
+      datadir = lib.mkForce "/safebox/mariadb/data";
       innodb_file_per_table = 1;
       innodb_page_size = "16k";
       innodb_flush_method = "O_DIRECT";

@@ -39,6 +39,12 @@ in
         machine whose boot it authorizes). See attestation/README.md.
       '';
     };
+
+    verityRoot = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Include dm-verity roothash placeholder and systemd.volatile=overlay kernel params (set false for direct ext4 EC2 installs).";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -57,9 +63,10 @@ in
     # Security-critical kernel parameters. These are embedded in the UKI and
     # measured into PCRs. The roothash placeholder is replaced by
     # nixos/scripts/build-verity-image.sh after computing the verity hash.
-    boot.kernelParams = [
+    boot.kernelParams = (lib.optionals cfg.verityRoot [
       "roothash=FILLED_BY_BUILD"     # dm-verity root hash, patched post-build
       "systemd.volatile=overlay"      # read-only verity root + tmpfs overlay for writes
+    ]) ++ [
       "lockdown=integrity"            # block /dev/mem, kexec, raw I/O, unsigned modules
       "rd.shell=0"                    # no rescue shell in initrd
       "rd.emergency=reboot"           # reboot on initrd failure, never drop to shell
@@ -87,7 +94,7 @@ in
     # are in the closure. These are the NixOS equivalent of the Ubuntu path's
     # FORBIDDEN list in install-base.sh.
     assertions = [
-      { assertion = !config.services.openssh.enable;
+      { assertion = config.safebox.builderMode || !config.services.openssh.enable;
         message = "SAFEBOX: SSH must not be enabled in the production image"; }
       { assertion = !(config.services.cloud-init.enable or false);
         message = "SAFEBOX: cloud-init must not be in the production closure"; }

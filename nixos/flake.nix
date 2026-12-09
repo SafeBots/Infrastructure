@@ -29,7 +29,7 @@
     # 26.05 "Yarara" is current stable (25.05 is EOL as of 2026). 26.05 also has
     # the nixos-generators functionality upstreamed (system.build.images), which
     # is the migration path noted in Nix.md.
-    nixpkgs.url = "github:NixOS/nixpkgs/PIN_ME_TO_A_COMMIT_SHA";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
     # One config -> four cloud image formats (refactor.md Phase 2.1).
     nixos-generators = {
@@ -69,6 +69,33 @@
       nixosConfigurations.safebox = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = commonModules ++ [ ./hosts/safebox.nix ];
+      };
+
+      # Direct-install AWS EC2 UEFI configurations (do not require nested KVM on build hosts)
+      nixosConfigurations.ami-builder = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = commonModules ++ [
+          "${nixpkgs}/nixos/modules/virtualisation/amazon-image.nix"
+          ./hosts/ami1-builder.nix
+          {
+            ec2.efi = true;
+            boot.loader.efi.efiSysMountPoint = "/boot";
+            safebox.measuredBoot.verityRoot = false;
+          }
+        ];
+      };
+
+      nixosConfigurations.ami-sealed = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = commonModules ++ [
+          "${nixpkgs}/nixos/modules/virtualisation/amazon-image.nix"
+          ./hosts/safebox.nix
+          {
+            ec2.efi = true;
+            boot.loader.efi.efiSysMountPoint = "/boot";
+            safebox.measuredBoot.verityRoot = false;
+          }
+        ];
       };
 
       # ---- Cloud images: one config -> six clouds -------------------------

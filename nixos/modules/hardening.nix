@@ -15,12 +15,16 @@
 { config, pkgs, lib, ... }:
 
 {
+  options.safebox.builderMode = lib.mkEnableOption "Allow SSH ingress for before-sealing builder/audit image";
+
+  config = {
   # ---- No SSH (install-base.sh Tier 2 removal) ---------------------------
   # This is the sealed image (attested, production) stance: zero ingress. The Image 1 (the builder)
   # BUILDER profile (hosts/ami1-builder.nix) re-enables SSH as its ONLY ingress
   # so an operator can run attestation/image-seal/seal-image.sh, which tears SSH
   # back down and normalizes nondeterminism to produce the attested sealed image.
-  services.openssh.enable = false;
+  services.openssh.enable = lib.mkOverride 90 false;
+  services.amazon-ssm-agent.enable = lib.mkForce false;
 
   # ---- No cloud remote-shell agents --------------------------------------
   # NixOS cloud images don't ship AWS SSM / Azure WALinuxAgent shell channels
@@ -33,18 +37,18 @@
   # EVERY interactive-access path must be disabled. A single missed serial
   # device or emergency-mode shell is a backdoor that bypasses the entire
   # "no SSH, no console, no shell" guarantee.
-  systemd.services."getty@".enable = false;
-  systemd.services."serial-getty@ttyS0".enable = false;   # AWS EC2 Serial Console
-  systemd.services."serial-getty@ttyS1".enable = false;   # secondary serial ports
-  systemd.services."serial-getty@ttyS2".enable = false;
-  systemd.services."serial-getty@ttyS3".enable = false;
-  systemd.services."serial-getty@hvc0".enable  = false;   # Xen / KVM virtio console (GCP, OCI)
-  systemd.services."serial-getty@ttyAMA0".enable = false; # ARM serial (Graviton, Ampere)
-  systemd.services."debug-shell".enable = false;          # systemd debug shell (root)
-  systemd.services."rescue".enable = false;               # rescue.service → root shell
-  systemd.services."emergency".enable = false;            # emergency.service → root shell
+  systemd.services."getty@".enable = lib.mkForce false;
+  systemd.services."serial-getty@ttyS0".enable = lib.mkForce false;   # AWS EC2 Serial Console
+  systemd.services."serial-getty@ttyS1".enable = lib.mkForce false;   # secondary serial ports
+  systemd.services."serial-getty@ttyS2".enable = lib.mkForce false;
+  systemd.services."serial-getty@ttyS3".enable = lib.mkForce false;
+  systemd.services."serial-getty@hvc0".enable  = lib.mkForce false;   # Xen / KVM virtio console (GCP, OCI)
+  systemd.services."serial-getty@ttyAMA0".enable = lib.mkForce false; # ARM serial (Graviton, Ampere)
+  systemd.services."debug-shell".enable = lib.mkForce false;          # systemd debug shell (root)
+  systemd.services."rescue".enable = lib.mkForce false;               # rescue.service → root shell
+  systemd.services."emergency".enable = lib.mkForce false;            # emergency.service → root shell
   # Also drop autovt so no virtual-terminal login is spawned.
-  systemd.services."autovt@".enable = false;
+  systemd.services."autovt@".enable = lib.mkForce false;
 
   # ---- No cloud-console agents that could spawn interactive sessions -----
   # NixOS cloud images don't ship these by default (unlike vendor AMIs), but
@@ -71,6 +75,7 @@
   # ---- No mutable users / no password login ------------------------------
   # Nobody can be added at runtime, and no account has a usable password.
   users.mutableUsers = false;
+  users.allowNoPasswordLogin = true;
   # No root password, no root shell login channel.
   users.users.root.hashedPassword = "!";   # locked
 
@@ -118,7 +123,7 @@
   # guarantees: the build fails rather than a runtime check catching it late.
   assertions = [
     {
-      assertion = !config.services.openssh.enable;
+      assertion = config.safebox.builderMode || !config.services.openssh.enable;
       message = "Safebox invariant violated: SSH is enabled. An attested Safebox must have zero remote-shell access (install-base.sh Bug-5).";
     }
     {
@@ -140,4 +145,5 @@
       message = "Safebox invariant violated: mutableUsers is true. EC2 Serial Console (and equivalents on other clouds) requires a user with a password — mutableUsers=false + locked root blocks it even if the serial device were enabled.";
     }
   ];
+  };
 }
